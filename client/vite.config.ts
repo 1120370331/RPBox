@@ -8,6 +8,9 @@ const devApiTarget = process.env.RPBOX_DEV_API_TARGET || 'http://127.0.0.1:9010'
 const config: UserConfig & { test: TestUserConfig } = {
   plugins: [vue()],
   resolve: {
+    // Release builds install dependencies only in client. Shared components
+    // need the same runtime and injection keys as the desktop application.
+    dedupe: ['vue', 'vue-i18n', 'pinia'],
     alias: {
       '@': resolve(__dirname, 'src'),
       '@shared': resolve(__dirname, '../shared'),
