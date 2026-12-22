@@ -92,6 +92,17 @@ func loadJWTTestConfig(t *testing.T, mode, configSecret, environmentSecret strin
 	return Load()
 }
 
+func TestBackupRetentionDefault(t *testing.T) {
+	t.Setenv("BACKUP_RETENTION_DAYS", "")
+	cfg, err := loadJWTTestConfig(t, "debug", "test-secret", "test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Backup.RetentionDays != 7 {
+		t.Fatalf("backup retention = %d days, want 7", cfg.Backup.RetentionDays)
+	}
+}
+
 func TestLoadTrustedProxies(t *testing.T) {
 	originalWorkingDir, err := os.Getwd()
 	if err != nil {

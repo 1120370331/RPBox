@@ -23,6 +23,7 @@ import (
 )
 
 type TRP3AddonLatestInfo struct {
+	fallback          bool   // An offline estimate, unsuitable for generating item updates.
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	ProjectID         int    `json:"projectId"`
@@ -538,6 +539,7 @@ func (s *Server) fallbackTRP3Latest(source string, note string) *TRP3LatestRespo
 	addons := make([]TRP3AddonLatestInfo, 0, len(trp3GitHubProjects))
 	for _, project := range trp3GitHubProjects {
 		addon := project.fallback
+		addon.fallback = true
 		addon.DownloadURL = s.rewriteGitHubDownloadURL(addon.DownloadURL)
 		addons = append(addons, addon)
 	}
@@ -792,6 +794,7 @@ func (s *Server) trp3MirrorAddonCacheSource(project trp3GitHubProject, addon TRP
 }
 
 func (s *Server) invalidateTRP3LatestCache() {
+	defer s.wakeItemUpdates(0)
 	s.trp3LatestMu.Lock()
 	s.trp3LatestCache = nil
 	s.trp3LatestCacheUntil = time.Time{}
@@ -888,6 +891,7 @@ func (s *Server) fetchTRP3LatestFromGitHub(ctx context.Context) *TRP3LatestRespo
 		if err != nil {
 			fallbacks = append(fallbacks, fmt.Sprintf("%s: %v", project.name, err))
 			fallback := project.fallback
+			fallback.fallback = true
 			fallback.DownloadURL = s.rewriteGitHubDownloadURL(fallback.DownloadURL)
 			addons = append(addons, fallback)
 			continue

@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useToastStore } from '@shared/stores/toast'
 import { useUserStore } from '@shared/stores/user'
 import { deletePost, listPosts, type PostWithAuthor } from '@/api/post'
-import { resolveApiUrl } from '@/api/image'
+import { postCoverUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 
 const router = useRouter()
@@ -108,7 +108,7 @@ onMounted(loadMyPosts)
         <article v-for="post in posts" :key="post.id" class="post-card">
           <button class="post-main" @click="router.push({ name: 'post-detail', params: { id: post.id } })">
             <div v-if="post.cover_image_url || post.cover_image" class="post-cover">
-              <CachedImage :src="resolveApiUrl(post.cover_image_url || post.cover_image || '')" alt="" />
+              <CachedImage :src="postCoverUrl(post)" alt="" />
             </div>
             <div class="post-info">
               <div class="title-row">

@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { request } from '@shared/api/request'
-import { resolveApiUrl } from '@/api/image'
+import { postCoverUrl } from '@/api/image'
 import type { PostWithAuthor } from '@/api/post'
 
 const { t } = useI18n()
@@ -52,7 +52,7 @@ onMounted(loadFavorites)
           @click="router.push({ name: 'post-detail', params: { id: post.id } })"
         >
           <div v-if="post.cover_image_url" class="post-cover">
-            <img :src="resolveApiUrl(post.cover_image_url)" alt="" loading="lazy" />
+            <img :src="postCoverUrl(post)" alt="" loading="lazy" />
           </div>
           <div class="post-info">
             <span v-if="post.category" class="cat">{{ post.category }}</span>

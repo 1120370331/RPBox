@@ -494,7 +494,7 @@ func buildRPDBWorkCards(works []model.RPDBWork, viewerID uint) ([]rpdbWorkCard, 
 
 	var authors []model.User
 	if err := database.DB.
-		Select("id", "username", "avatar", "sponsor_color", "sponsor_bold").
+		Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at", "sponsor_color", "sponsor_bold").
 		Where("id IN ?", authorIDs).
 		Find(&authors).Error; err != nil {
 		return nil, err
@@ -567,7 +567,7 @@ func buildRPDBWorkCards(works []model.RPDBWork, viewerID uint) ([]rpdbWorkCard, 
 		cards = append(cards, rpdbWorkCard{
 			RPDBWork:         work,
 			AuthorName:       author.Username,
-			AuthorAvatar:     author.Avatar,
+			AuthorAvatar:     userAvatarURL("", author),
 			AuthorNameColor:  author.SponsorColor,
 			AuthorNameBold:   author.SponsorBold,
 			ItemType:         itemTypeByWorkID[work.ID],

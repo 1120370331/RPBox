@@ -146,7 +146,7 @@ interface ItemCommentReply extends ItemComment {
 function openItemPreview() {
   const preview = item.value?.preview_image?.trim()
   if (!preview) return
-  openContentViewer([preview], 0)
+  openContentViewer([resolveApiUrl(preview)], 0)
 }
 
 interface ItemCommentWithReplies extends ItemComment {
@@ -774,7 +774,7 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
               :class="{ active: index === selectedImageIndex }"
               @click="selectedImageIndex = index"
             >
-              <img :src="img.image_url" alt="" />
+              <img :src="img.image_url" alt="" loading="lazy" />
             </div>
           </div>
         </div>
@@ -787,7 +787,7 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
           :aria-label="t('market.detail.viewImage')"
           @click="openItemPreview"
         >
-          <img :src="item.preview_image" :alt="t('market.detail.previewImage')" />
+          <img :src="resolveApiUrl(item.preview_image)" :alt="t('market.detail.previewImage')" />
           <span class="item-preview__overlay"><i class="ri-zoom-in-line"></i>{{ t('market.detail.viewImage') }}</span>
         </button>
 

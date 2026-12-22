@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import EmailCodeDialog from '@shared/components/EmailCodeDialog.vue'
+import { ref, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { forgotPassword, resetPassword } from '../api/auth'
+import { emailVerification, resetPassword } from '../api/auth'
 import { useToastStore } from '../stores/toast'
 
 const router = useRouter()
@@ -15,11 +16,17 @@ const verificationCode = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const countdown = ref(0)
+const emailDialog = ref<InstanceType<typeof EmailCodeDialog> | null>(null)
 const sendingCode = ref(false)
 
 let countdownTimer: number | null = null
 
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
+
 async function handleSendCode() {
+  if (sendingCode.value || countdown.value > 0) return
   if (!email.value) {
     toast.error(t('auth.forgotPassword.emailRequired'))
     return
@@ -27,7 +34,7 @@ async function handleSendCode() {
 
   sendingCode.value = true
   try {
-    await forgotPassword(email.value)
+    if (!await emailDialog.value?.send(email.value)) return
     toast.success(t('auth.forgotPassword.codeSent'))
     step.value = 'reset'
 
@@ -81,6 +88,7 @@ function goBack() {
 </script>
 
 <template>
+  <EmailCodeDialog ref="emailDialog" :api="emailVerification" purpose="reset" />
   <div class="forgot-password-page">
     <div class="bg-pattern"></div>
     <div class="forgot-password-container">
@@ -97,7 +105,7 @@ function goBack() {
         <div class="form-group">
           <label>{{ t('auth.forgotPassword.emailLabel') }}</label>
           <input
-            v-model="email"
+            v-model="email" :disabled="sendingCode"
             type="email"
             :placeholder="t('auth.forgotPassword.emailPlaceholder')"
             @keyup.enter="handleSendCode"
@@ -105,7 +113,7 @@ function goBack() {
           />
         </div>
 
-        <button class="btn-primary" @click="handleSendCode" :disabled="sendingCode">
+        <button class="btn-primary" @click="handleSendCode" :disabled="sendingCode || countdown > 0">
           {{ sendingCode ? t('auth.register.sending') : t('auth.forgotPassword.sendCode') }}
         </button>
 
@@ -131,7 +139,7 @@ function goBack() {
             <button
               class="btn-resend"
               @click="handleSendCode"
-              :disabled="countdown > 0"
+              :disabled="sendingCode || countdown > 0"
             >
               <span v-if="countdown > 0">{{ countdown }}s</span>
               <span v-else>{{ t('auth.register.resend') }}</span>

@@ -14,6 +14,7 @@ import { useToastStore } from '@/stores/toast'
 import { buildAchievementProgressContext } from '@/utils/achievementProgress'
 import { detectNewAchievements } from '@/utils/achievementCompletion'
 import { handleExternalLinkClick } from '@/utils/externalLink'
+import { importChatHistory } from '@/services/chatHistory'
 
 const themeStore = useThemeStore()
 const userStore = useUserStore()
@@ -37,6 +38,26 @@ watch(() => userStore.user, (profile) => {
   }
 }, { deep: true, immediate: true })
 
+let lastImport = 0
+let importTimer: number | undefined
+function preservePluginHistory() {
+  const ownerId = userStore.user?.id
+  const wowPath = localStorage.getItem('wow_path')
+  if (!ownerId || !userStore.token || !wowPath || !('__TAURI_INTERNALS__' in window)) return
+  if (Date.now() - lastImport < 60_000) return
+  lastImport = Date.now()
+  void importChatHistory(ownerId, wowPath).then(added => {
+    if (added && ownerId === userStore.user?.id) {
+      window.dispatchEvent(new CustomEvent('rpbox-chat-imported', { detail: ownerId }))
+    }
+  }).catch(error => console.warn('本机剧情导入失败', error))
+}
+
+watch(() => userStore.user?.id, () => {
+  lastImport = 0
+  preservePluginHistory()
+})
+
 function handleOffline() {
   if (!userStore.token) return
   toast.error(t('common.status.offline'))
@@ -50,11 +71,16 @@ onMounted(() => {
     handleOffline()
   }
   window.addEventListener('offline', handleOffline)
+  preservePluginHistory()
+  window.addEventListener('focus', preservePluginHistory)
+  importTimer = window.setInterval(preservePluginHistory, 120_000)
   document.addEventListener('click', handleExternalLinkClick, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('offline', handleOffline)
+  window.removeEventListener('focus', preservePluginHistory)
+  window.clearInterval(importTimer)
   document.removeEventListener('click', handleExternalLinkClick, true)
 })
 </script>

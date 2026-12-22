@@ -11,7 +11,7 @@ import {
   type CharacterCardPersonalityTrait,
   type CharacterCardTRP3Color,
 } from '@/api/characterCard'
-import { resolveApiUrl } from '@/api/image'
+import { portraitThumbnailUrl, resolveApiUrl } from '@/api/image'
 import { createContentReport } from '@/api/safety'
 import CachedImage from '@/components/CachedImage.vue'
 import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
@@ -127,8 +127,8 @@ const portraitSources = computed(() => {
     .filter(portrait => portrait.src)
 
   const legacySource = resolveApiUrl(card.value.portrait_image_url)
-  if (legacySource && !sources.some(portrait => portrait.src === legacySource)) {
-    sources.unshift({ id: 0, src: legacySource, isCover: sources.length === 0 })
+  if (legacySource && !sources.length) {
+    sources.push({ id: 0, src: legacySource, isCover: true })
   }
   return sources
 })
@@ -539,7 +539,7 @@ watch(activeTab, hydrateRichLinks)
               :aria-pressed="selectedPortraitIndex === index"
               @click="selectedPortraitIndex = index"
             >
-              <CachedImage :src="portrait.src" alt="" :auth-fetch="isOwner" />
+              <CachedImage :src="portraitThumbnailUrl(portrait.src)" alt="" :auth-fetch="isOwner" />
             </button>
           </div>
 

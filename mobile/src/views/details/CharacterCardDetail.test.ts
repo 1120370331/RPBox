@@ -66,10 +66,6 @@ vi.mock('@/api/safety', () => ({
   createContentReport: mocks.createContentReport,
 }))
 
-vi.mock('@/api/image', () => ({
-  resolveApiUrl: (url?: string | null) => url || '',
-}))
-
 vi.mock('@/utils/jumpLink', () => ({
   handleJumpLinkClick: () => false,
   sanitizeJumpLinks: vi.fn(),

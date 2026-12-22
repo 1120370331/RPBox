@@ -757,7 +757,7 @@ func (s *Server) listSponsors(c *gin.Context) {
 
 	var users []model.User
 	if err := database.DB.
-		Select("id", "username", "avatar", "avatar_review_status", "role", "is_sponsor", "sponsor_level", "sponsor_acknowledgement_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "created_at").
+		Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at", "role", "is_sponsor", "sponsor_level", "sponsor_acknowledgement_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "created_at").
 		Where("account_deleted_at IS NULL").
 		Where("sponsor_acknowledgement_level > ? OR sponsor_level > ? OR is_sponsor = ?", 0, 0, true).
 		Order("sponsor_acknowledgement_level DESC, sponsor_level DESC, created_at ASC").

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import EmailCodeDialog from '@shared/components/EmailCodeDialog.vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../../stores/user'
 import { useToastStore } from '../../stores/toast'
 import { uploadAvatar, bindEmail, type UserInfo } from '../../api/user'
-import { sendVerificationCode } from '../../api/auth'
+import { emailVerification } from '../../api/auth'
 import request from '../../api/request'
 import RColorPicker from '@/components/RColorPicker.vue'
 import RCheckbox from '@/components/RCheckbox.vue'
@@ -77,6 +78,7 @@ const sponsorBold = ref(false)
 const nameStylePreference = ref<'default' | 'sponsor'>('default')
 
 // 邮箱绑定相关
+const emailDialog = ref<InstanceType<typeof EmailCodeDialog> | null>(null)
 const showEmailBinding = ref(false)
 const newEmail = ref('')
 const emailCode = ref('')
@@ -311,7 +313,12 @@ function goBack() {
   router.back()
 }
 
+onUnmounted(() => {
+  if (emailCountdownTimer) clearInterval(emailCountdownTimer)
+})
+
 async function handleSendEmailCode() {
+  if (sendingEmailCode.value || emailCountdown.value > 0) return
   // 如果用户有未验证的邮箱，且没有输入新邮箱，则使用当前邮箱
   const emailToVerify = newEmail.value || userProfile.value?.email
 
@@ -322,7 +329,7 @@ async function handleSendEmailCode() {
 
   sendingEmailCode.value = true
   try {
-    await sendVerificationCode(emailToVerify)
+    if (!await emailDialog.value?.send(emailToVerify)) return
     toast.success('验证码已发送到您的邮箱')
 
     // 如果使用的是当前邮箱，自动填充
@@ -388,6 +395,7 @@ function previewAchievementNotification() {
 </script>
 
 <template>
+  <EmailCodeDialog ref="emailDialog" :api="emailVerification" purpose="verify" />
   <div class="user-profile">
     <!-- 背景装饰 -->
     <div class="bg-pattern"></div>
@@ -606,6 +614,7 @@ function previewAchievementNotification() {
                   <div class="form-group">
                     <input
                       v-model="newEmail"
+                      :disabled="sendingEmailCode"
                       type="email"
                       :placeholder="userProfile.email && !userProfile.email_verified ? '验证当前邮箱或输入新邮箱' : '新邮箱地址'"
                     />
@@ -616,7 +625,7 @@ function previewAchievementNotification() {
                       type="button"
                       class="btn-send-code"
                       @click="handleSendEmailCode"
-                      :disabled="!newEmail || emailCountdown > 0"
+                      :disabled="sendingEmailCode || emailCountdown > 0 || (!newEmail && (!userProfile.email || userProfile.email_verified))"
                     >
                       <span v-if="emailCountdown > 0">{{ emailCountdown }}s</span>
                       <span v-else-if="sendingEmailCode">发送中...</span>

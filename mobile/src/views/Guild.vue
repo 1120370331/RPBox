@@ -13,7 +13,7 @@ import {
   type Guild,
   type GuildApplication,
 } from '@/api/guild'
-import { resolveApiUrl } from '@/api/image'
+import { guildAvatarUrl, guildBannerUrl } from '@/api/image'
 import { guildGameFlavors, type GuildGameFlavor } from '@shared/utils/guildGameFlavors'
 import GuildVersionSelect from '@shared/components/GuildVersionSelect.vue'
 
@@ -34,14 +34,6 @@ const publicGuilds = ref<Guild[]>([])
 const myApplications = ref<GuildApplication[]>([])
 
 const displayGuilds = computed(() => (activeTab.value === 'my' ? myGuilds.value : publicGuilds.value))
-
-function getGuildAvatar(guild: Guild) {
-  return resolveApiUrl(guild.avatar_url || guild.avatar || '')
-}
-
-function getGuildBanner(guild: Guild) {
-  return resolveApiUrl(guild.banner_url || guild.banner || '')
-}
 
 function roleLabel(role?: Guild['my_role']) {
   if (!role) return ''
@@ -224,7 +216,7 @@ onMounted(loadPublicTabData)
           class="guild-card"
           @click="router.push({ name: 'guild-detail', params: { id: guild.id } })"
         >
-          <div class="guild-banner" :style="getGuildBanner(guild) ? { backgroundImage: `url(${getGuildBanner(guild)})` } : undefined">
+          <div class="guild-banner" :style="guildBannerUrl(guild) ? { backgroundImage: `url(${guildBannerUrl(guild)})` } : undefined">
             <div class="banner-badges">
               <span class="version-chip">{{ versionLabel(guild) }}</span>
               <span v-if="guild.server" class="server-chip">{{ guild.server }}</span>
@@ -233,7 +225,7 @@ onMounted(loadPublicTabData)
           </div>
           <div class="guild-main">
             <div class="avatar-wrap" :style="{ background: `#${guild.color || 'B87333'}` }">
-              <img v-if="getGuildAvatar(guild)" :src="getGuildAvatar(guild)" alt="" loading="lazy" />
+              <img v-if="guildAvatarUrl(guild)" :src="guildAvatarUrl(guild)" alt="" loading="lazy" />
               <span v-else>{{ guild.name.slice(0, 1) }}</span>
             </div>
             <div class="guild-info">

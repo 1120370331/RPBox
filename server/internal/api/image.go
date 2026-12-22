@@ -100,51 +100,18 @@ func (s *Server) getImage(c *gin.Context) {
 		quality = 85
 	}
 
-	cacheScope := "public"
-	// Character-card images can transition from public to private. Keeping even
-	// public responses in a private browser cache prevents a shared cache from
-	// serving an old immutable public object after that transition.
-	if protectedCharacterCardImage {
-		cacheScope = "private"
-	}
-	cacheControl := cacheScope + ", max-age=86400"
+	cacheControl := publicImageCache
 	if width == 0 {
-		cacheControl = cacheScope + ", max-age=3600"
+		cacheControl = "public, max-age=3600"
 	}
 	if version != "" {
-		cacheControl = cacheScope + ", max-age=31536000, immutable"
+		cacheControl = immutableImageCache
 	}
-
-	// 构造缓存路径
-	cacheDir := filepath.Join(s.cfg.Storage.Path, "cache", "images")
-	cacheVersion := version
 	if protectedCharacterCardImage {
-		cacheVersion += "_current_" + protectedImageVersion.UTC().Format(time.RFC3339Nano)
-	}
-	versionKey := ""
-	if cacheVersion != "" {
-		versionKey = fmt.Sprintf("_v%x", md5.Sum([]byte(cacheVersion)))
-	}
-	cacheKey := fmt.Sprintf("%s_%s_w%d_q%d%s.jpg", imageType, protectedImageIdentity, width, quality, versionKey)
-	cachePath := filepath.Join(cacheDir, cacheKey)
-
-	// 检查缓存
-	if data, err := os.ReadFile(cachePath); err == nil {
-		etag := fmt.Sprintf(`"%x"`, md5.Sum(data))
-		if c.GetHeader("If-None-Match") == etag {
-			c.Header("Cache-Control", cacheControl)
-			c.Header("ETag", etag)
-			c.Status(http.StatusNotModified)
-			return
-		}
-		c.Header("Content-Type", "image/jpeg")
-		c.Header("Cache-Control", cacheControl)
-		c.Header("ETag", etag)
-		c.Data(http.StatusOK, "image/jpeg", data)
-		return
+		cacheControl = strings.Replace(cacheControl, "public", "private", 1)
+		c.Writer.Header().Add("Vary", "Authorization")
 	}
 
-	// 从数据库获取原图（URL或Base64）
 	var originalValue string
 	if protectedCharacterCardImage {
 		originalValue = protectedImageValue
@@ -174,6 +141,25 @@ func (s *Server) getImage(c *gin.Context) {
 		originalValue = s.migrateLegacyGuildAvatarIfNeeded(c, id, originalValue)
 	}
 
+	// Only reuse a thumbnail after resolving the current source and permissions.
+	// Different client version formats for one immutable upload share a file.
+	cachePath := ""
+	immutableUpload := immutableUploadFilePattern.MatchString(filepath.Base(originalValue))
+	if width > 0 && (protectedCharacterCardImage || version != "" || immutableUpload) {
+		source := originalValue
+		if protectedCharacterCardImage {
+			source += "\x00" + protectedImageVersion.UTC().Format(time.RFC3339Nano)
+		} else if !immutableUpload {
+			source += "\x00" + version
+		}
+		key := fmt.Sprintf("%s_%s_w%d_q%d_%x.jpg", imageType, protectedImageIdentity, width, quality, md5.Sum([]byte(source)))
+		cachePath = filepath.Join(s.cfg.Storage.Path, "cache", "images", key)
+		if data, err := os.ReadFile(cachePath); err == nil {
+			serveImageBytes(c, data, "image/jpeg", cacheControl)
+			return
+		}
+	}
+
 	imgData, contentType, err := s.loadImageBytes(c, originalValue)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to decode image"})
@@ -182,20 +168,7 @@ func (s *Server) getImage(c *gin.Context) {
 
 	// 如果不需要缩放，直接返回
 	if width == 0 {
-		etag := fmt.Sprintf(`"%x"`, md5.Sum(imgData))
-		if c.GetHeader("If-None-Match") == etag {
-			c.Header("Cache-Control", cacheControl)
-			c.Header("ETag", etag)
-			c.Status(http.StatusNotModified)
-			return
-		}
-		if contentType == "" {
-			contentType = http.DetectContentType(imgData)
-		}
-		c.Header("Content-Type", contentType)
-		c.Header("Cache-Control", cacheControl)
-		c.Header("ETag", etag)
-		c.Data(http.StatusOK, contentType, imgData)
+		serveImageBytes(c, imgData, contentType, cacheControl)
 		return
 	}
 
@@ -212,20 +185,7 @@ func (s *Server) getImage(c *gin.Context) {
 
 	// 如果原图比请求的小，不放大
 	if originalWidth <= width {
-		etag := fmt.Sprintf(`"%x"`, md5.Sum(imgData))
-		if c.GetHeader("If-None-Match") == etag {
-			c.Header("Cache-Control", cacheControl)
-			c.Header("ETag", etag)
-			c.Status(http.StatusNotModified)
-			return
-		}
-		if contentType == "" {
-			contentType = http.DetectContentType(imgData)
-		}
-		c.Header("Content-Type", contentType)
-		c.Header("Cache-Control", cacheControl)
-		c.Header("ETag", etag)
-		c.Data(http.StatusOK, contentType, imgData)
+		serveImageBytes(c, imgData, contentType, cacheControl)
 		return
 	}
 
@@ -241,23 +201,10 @@ func (s *Server) getImage(c *gin.Context) {
 	}
 
 	result := buf.Bytes()
-
-	// 写入缓存
-	os.MkdirAll(cacheDir, 0755)
-	os.WriteFile(cachePath, result, 0644)
-
-	// 返回
-	etag := fmt.Sprintf(`"%x"`, md5.Sum(result))
-	if c.GetHeader("If-None-Match") == etag {
-		c.Header("Cache-Control", cacheControl)
-		c.Header("ETag", etag)
-		c.Status(http.StatusNotModified)
-		return
+	if cachePath != "" {
+		writeImageCacheFile(cachePath, result)
 	}
-	c.Header("Content-Type", "image/jpeg")
-	c.Header("Cache-Control", cacheControl)
-	c.Header("ETag", etag)
-	c.Data(http.StatusOK, "image/jpeg", result)
+	serveImageBytes(c, result, "image/jpeg", cacheControl)
 }
 
 // migrateLegacyPostCoverIfNeeded migrates legacy base64 cover image values to uploaded URLs.

@@ -1,4 +1,7 @@
+import { zh as autoUpdate } from '@shared/components/itemUpdateMessages'
+
 export default {
+  autoUpdate,
   title: '创意市场',
   tabs: {
     all: '全部',

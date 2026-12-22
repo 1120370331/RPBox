@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rpbox/server/internal/middleware"
@@ -22,12 +21,15 @@ func (s *Server) setupRoutes() {
 	// 上传对象访问（本地或 OSS），统一处理 ETag、Range 与长缓存。
 	s.router.GET("/uploads/*filepath", s.getUploadObject)
 	// 表情包静态资源
-	s.router.Static("/emotes", filepath.Join(s.cfg.Storage.Path, "emotes"))
+	s.router.GET("/emotes/*filepath", s.getEmoteFile)
+	s.router.HEAD("/emotes/*filepath", s.getEmoteFile)
 
 	v1 := s.router.Group("/api/v1")
 	v1.Use(middleware.RateLimit(s.cfg.RateLimit.API.RPS, s.cfg.RateLimit.API.Burst))
 	{
 		// 公开接口
+		// Refreshing an image must not consume the login / verification attempt bucket.
+		v1.POST("/auth/captcha", middleware.StrictRateLimit(0.2, 5), middleware.BodyLimit(4096), s.emailCaptcha)
 		authPublic := v1.Group("/auth")
 		authPublic.Use(
 			middleware.StrictRateLimit(s.cfg.RateLimit.Auth.RPS, s.cfg.RateLimit.Auth.Burst),
@@ -185,6 +187,8 @@ func (s *Server) setupRoutes() {
 			// 道具市场
 			auth.GET("/items", s.listItems)
 			auth.POST("/items", s.createItem)
+			auth.GET("/item-updates/:id", s.previewItemUpdate)
+			auth.POST("/item-updates/:id/submit", s.submitItemUpdate)
 			auth.GET("/items/:id", s.getItem)
 			auth.PUT("/items/:id", s.updateItem)
 			auth.DELETE("/items/:id", s.deleteItem)
@@ -480,6 +484,11 @@ func (s *Server) setupRoutes() {
 			admin := auth.Group("/admin")
 			admin.Use(middleware.AdminAuth())
 			{
+				if s.trafficGuard != nil {
+					admin.GET("/traffic", s.trafficReport)
+					admin.PUT("/traffic/blocks/:ip", s.blockTrafficIP)
+					admin.DELETE("/traffic/blocks/:ip", s.unblockTrafficIP)
+				}
 				admin.GET("/users", s.listUsers)
 				admin.PUT("/users/:id/role", s.setUserRole)
 				admin.PUT("/users/:id/sponsor", s.setUserSponsor)

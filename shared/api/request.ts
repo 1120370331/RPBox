@@ -103,7 +103,7 @@ async function baseRequest<T>(path: string, options: RequestInit = {}): Promise<
   if (!res.ok) {
     if (res.status === 401) handleUnauthorized()
     const message = data?.error || data?.message || res.statusText || 'Request failed'
-    throw new Error(translateError(message))
+    throw Object.assign(new Error(translateError(message)), { status: res.status })
   }
 
   return unwrapApiPayload<T>(data)

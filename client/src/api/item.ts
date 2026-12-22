@@ -1,5 +1,6 @@
 import request from './request'
-import { getImageCacheVersion } from '@/utils/imageCache'
+import type { ItemUpdateOptions, ItemUpdatePreview } from '@shared/api/itemUpdate'
+import { buildImageUrl, resolveMediaUrl, type ImageOptions } from '@shared/utils/imageCache'
 
 // API 基础地址（用于拼接图片等静态资源的完整 URL）
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1'
@@ -71,6 +72,7 @@ export interface ItemComment {
 }
 
 export interface CreateItemRequest {
+  auto_update?: ItemUpdateOptions
   name: string
   type: 'item' | 'document' | 'campaign' | 'game' | 'artwork'
   icon?: string
@@ -87,6 +89,7 @@ export interface CreateItemRequest {
 }
 
 export interface UpdateItemRequest {
+  auto_update?: ItemUpdateOptions
   name?: string
   description?: string
   detail_content?: string
@@ -132,6 +135,14 @@ export function getItem(id: number) {
 // 更新道具
 export function updateItem(id: number, data: UpdateItemRequest) {
   return request.put(`/items/${id}`, data)
+}
+
+export function previewItemUpdate(id: number) {
+  return request.get<ItemUpdatePreview>(`/item-updates/${id}`)
+}
+
+export function submitItemUpdate(id: number) {
+  return request.post<{ submitted: true }>(`/item-updates/${id}/submit`, { confirmed: true })
 }
 
 // 删除道具
@@ -251,7 +262,7 @@ export function deleteItemImage(itemId: number, imageId: number) {
 
 // 获取图片显示URL（完整路径）
 export function getItemImageUrl(itemId: number, imageId: number) {
-  return `${API_HOST}/api/v1/items/${itemId}/images/${imageId}`
+  return resolveApiUrl(`/api/v1/items/${itemId}/images/${imageId}?v=${imageId}`)
 }
 
 // 获取图片下载URL（带水印选项，完整路径）
@@ -260,32 +271,12 @@ export function getItemImageDownloadUrl(itemId: number, imageId: number, withWat
 }
 
 // 获取通用图片URL（支持缩略图，完整路径）
-export function getImageUrl(type: string, id: number, options?: { w?: number; q?: number; v?: string | number }) {
-  const params = new URLSearchParams()
-  if (options?.w) params.set('w', String(options.w))
-  if (options?.q) params.set('q', String(options.q))
-  if (options?.v !== undefined && options?.v !== null && options?.v !== '') {
-    params.set('v', String(options.v))
-  }
-  const cacheVersion = getImageCacheVersion()
-  if (cacheVersion) params.set('cv', cacheVersion)
-  const queryString = params.toString()
-  return `${API_HOST}/api/v1/images/${type}/${id}${queryString ? '?' + queryString : ''}`
+export function getImageUrl(type: string, id: number, options?: ImageOptions) {
+  return buildImageUrl(API_HOST, type, id, options)
 }
 
-// 处理相对 URL，转换为完整 URL
 export function resolveApiUrl(url: string | undefined | null): string {
-  if (!url) return ''
-  // 如果已经是完整 URL（http/https 或 data:），直接返回
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url
-  }
-  // 后端上传接口会返回 /uploads/...，桌面 WebView 不能用自身 origin
-  // 直接加载该路径，因此所有相对资源都应统一指向 API 服务。
-  if (url.startsWith('/')) {
-    return `${API_HOST}${url}`
-  }
-  return `${API_HOST}/${url}`
+  return resolveMediaUrl(url, API_HOST)
 }
 
 export function followItem(id: number) {

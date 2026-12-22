@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import EmailCodeDialog from '@shared/components/EmailCodeDialog.vue'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { register, sendVerificationCode } from '../api/auth'
+import { register, emailVerification } from '../api/auth'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -13,6 +14,7 @@ const confirmPassword = ref('')
 const verificationCode = ref('')
 const error = ref('')
 const loading = ref(false)
+const emailDialog = ref<InstanceType<typeof EmailCodeDialog> | null>(null)
 const sendingCode = ref(false)
 const codeSent = ref(false)
 const countdown = ref(0)
@@ -38,6 +40,7 @@ const canSendCode = computed(() => {
 let countdownTimer: number | null = null
 
 async function handleSendCode() {
+  if (sendingCode.value || countdown.value > 0) return
   if (!email.value || !email.value.includes('@')) {
     error.value = t('common.validation.invalidEmail')
     return
@@ -47,7 +50,8 @@ async function handleSendCode() {
   error.value = ''
 
   try {
-    const response = await sendVerificationCode(email.value)
+    const response = await emailDialog.value?.send(email.value)
+    if (!response) return
     codeSent.value = true
 
     // 开始60秒倒计时
@@ -115,6 +119,7 @@ async function handleRegister() {
 </script>
 
 <template>
+  <EmailCodeDialog ref="emailDialog" :api="emailVerification" purpose="verify" />
   <div class="register-page">
     <div class="register-card" :class="{ 'animate-in': mounted }">
       <div class="register-header anim-item" style="--delay: 0">
@@ -133,7 +138,7 @@ async function handleRegister() {
         </div>
         <div class="form-group anim-item" style="--delay: 2">
           <input
-            v-model="email"
+            v-model="email" :disabled="sendingCode"
             type="email"
             class="input"
             :placeholder="t('auth.register.emailPlaceholder')"

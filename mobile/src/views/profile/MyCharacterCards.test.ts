@@ -54,10 +54,6 @@ vi.mock('@/api/characterCard', () => ({
   listMyCharacterCards: mocks.listMyCharacterCards,
 }))
 
-vi.mock('@/api/image', () => ({
-  resolveApiUrl: (url?: string | null) => url || '',
-}))
-
 vi.mock('@/components/CachedImage.vue', () => ({
   default: {
     props: {

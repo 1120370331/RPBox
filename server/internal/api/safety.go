@@ -900,7 +900,7 @@ func (s *Server) listUserBlocks(c *gin.Context) {
 
 	var users []model.User
 	if len(blockedIDs) > 0 {
-		if err := database.DB.Select("id", "username", "avatar", "avatar_review_status").
+		if err := database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at").
 			Where("id IN ?", blockedIDs).
 			Find(&users).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "加载屏蔽用户失败"})
@@ -1342,7 +1342,7 @@ func (s *Server) listContentReports(c *gin.Context) {
 
 	var users []model.User
 	if len(userIDs) > 0 {
-		_ = database.DB.Select("id", "username", "avatar", "avatar_review_status", "role").Where("id IN ?", userIDs).Find(&users).Error
+		_ = database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at", "role").Where("id IN ?", userIDs).Find(&users).Error
 	}
 	userMap := make(map[uint]model.User, len(users))
 	for _, user := range users {

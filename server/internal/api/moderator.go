@@ -15,6 +15,7 @@ import (
 	"github.com/rpbox/server/internal/service"
 	"github.com/rpbox/server/pkg/validator"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -497,6 +498,9 @@ func (s *Server) reviewItem(c *gin.Context) {
 		"comment": req.Comment,
 	})
 	notifyModerationResult(item.AuthorID, "item", item.ID, "道具《"+item.Name+"》", req.Action, req.Comment)
+	if req.Action == "approve" {
+		s.wakeItemUpdates(item.ID)
+	}
 
 	ensureItemPreviewUpdatedAt(&item)
 	item.PreviewImage = buildItemPreviewURL(item, strings.TrimSpace(item.PreviewImage) != "")
@@ -1124,66 +1128,80 @@ func (s *Server) listPendingItemEdits(c *gin.Context) {
 func (s *Server) reviewItemEdit(c *gin.Context) {
 	userID := c.GetUint("userID")
 	id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-
-	var edit model.ItemPendingEdit
-	if err := database.DB.First(&edit, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "编辑记录不存在"})
-		return
-	}
-
 	var req ReviewRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": validator.TranslateError(err)})
+		c.JSON(400, gin.H{"error": validator.TranslateError(err)})
+		return
+	}
+	if req.Action != "approve" && req.Action != "reject" {
+		c.JSON(400, gin.H{"error": "无效的审核操作"})
 		return
 	}
 
-	now := time.Now()
-	edit.ReviewerID = &userID
-	edit.ReviewComment = req.Comment
-	edit.ReviewedAt = &now
-
-	if req.Action == "approve" {
-		// 审核通过：将编辑内容应用到原道具
-		var item model.Item
-		if err := database.DB.First(&item, edit.ItemID).Error; err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "原道具不存在"})
-			return
+	var edit model.ItemPendingEdit
+	var item model.Item
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		// All item edit writers acquire the item first, including manual reviews.
+		var link model.ItemPendingEdit
+		if err := tx.Select("item_id").First(&link, id).Error; err != nil {
+			return err
 		}
-
-		item.Name = edit.Name
-		item.Icon = edit.Icon
-		if item.PreviewImage != edit.PreviewImage {
-			item.PreviewImage = edit.PreviewImage
-			item.PreviewImageUpdatedAt = &now
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, link.ItemID).Error; err != nil {
+			return err
 		}
-		item.Description = edit.Description
-		item.DetailContent = edit.DetailContent
-		item.ImportCode = edit.ImportCode
-		item.RawData = edit.RawData
-		item.RequiresPermission = edit.RequiresPermission
-		item.EnableWatermark = edit.EnableWatermark
-		item.IsPublic = edit.IsPublic
-		if err := database.DB.Save(&item).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "应用编辑失败"})
-			return
+		if err := tx.First(&edit, id).Error; err != nil {
+			return err
 		}
-
-		// 删除待审核记录
-		if err := database.DB.Delete(&edit).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "删除编辑记录失败"})
-			return
+		now := time.Now()
+		if req.Action == "reject" {
+			edit.ReviewerID = &userID
+			edit.ReviewComment = req.Comment
+			edit.ReviewedAt = &now
+			edit.ReviewStatus = "rejected"
+			return tx.Save(&edit).Error
 		}
-
+		if edit.AutoUpdateBaseHash != "" {
+			if item.Status != "published" || item.ReviewStatus != "approved" || codeHash(item.ImportCode) != edit.AutoUpdateBaseHash {
+				return errUnavailable
+			}
+			item.ImportCode = edit.ImportCode
+			if err := tx.Model(&item).Update("import_code", item.ImportCode).Error; err != nil {
+				return err
+			}
+		} else {
+			item.Name = edit.Name
+			item.Icon = edit.Icon
+			if item.PreviewImage != edit.PreviewImage {
+				item.PreviewImage = edit.PreviewImage
+				item.PreviewImageUpdatedAt = &now
+			}
+			item.Description = edit.Description
+			item.DetailContent = edit.DetailContent
+			item.ImportCode = edit.ImportCode
+			item.RawData = edit.RawData
+			item.RequiresPermission = edit.RequiresPermission
+			item.EnableWatermark = edit.EnableWatermark
+			item.IsPublic = edit.IsPublic
+			if err := tx.Save(&item).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&edit).Error
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.JSON(404, gin.H{"error": "道具或编辑记录不存在"})
+	case errors.Is(err, errUnavailable):
+		c.JSON(409, gin.H{"error": "玩家字串或发布状态已变更，请驳回此更新"})
+	case err != nil:
+		c.JSON(500, gin.H{"error": "审核道具编辑失败"})
+	case req.Action == "reject":
+		c.JSON(200, gin.H{"message": "编辑已拒绝", "edit": edit})
+	default:
 		ensureItemPreviewUpdatedAt(&item)
 		notifyItemFollowers(item)
 		item.PreviewImage = buildItemPreviewURL(item, strings.TrimSpace(item.PreviewImage) != "")
-		c.JSON(http.StatusOK, gin.H{"message": "编辑已通过并应用", "item": item})
-	} else if req.Action == "reject" {
-		edit.ReviewStatus = "rejected"
-		database.DB.Save(&edit)
-		c.JSON(http.StatusOK, gin.H{"message": "编辑已拒绝", "edit": edit})
-	} else {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的审核操作"})
+		c.JSON(200, gin.H{"message": "编辑已通过并应用", "item": item})
 	}
 }
 

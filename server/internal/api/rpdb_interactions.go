@@ -295,7 +295,7 @@ func (s *Server) listRPDBComments(c *gin.Context) {
 		authorIDs = append(authorIDs, comment.AuthorID)
 	}
 	var authors []model.User
-	database.DB.Select("id", "username", "avatar", "sponsor_color", "sponsor_bold", "activity_experience").Where("id IN ?", authorIDs).Find(&authors)
+	database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at", "sponsor_color", "sponsor_bold", "activity_experience").Where("id IN ?", authorIDs).Find(&authors)
 	authorMap := map[uint]model.User{}
 	for _, author := range authors {
 		authorMap[author.ID] = author
@@ -323,7 +323,7 @@ func (s *Server) listRPDBComments(c *gin.Context) {
 		response = append(response, rpdbCommentResponse{
 			RPDBComment:           comment,
 			AuthorName:            author.Username,
-			AuthorAvatar:          author.Avatar,
+			AuthorAvatar:          userAvatarURL("", author),
 			AuthorNameColor:       author.SponsorColor,
 			AuthorNameBold:        author.SponsorBold,
 			AuthorForumLevel:      levelInfo.Level,

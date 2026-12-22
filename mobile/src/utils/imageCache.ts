@@ -1,142 +1,98 @@
-const IMAGE_CACHE_NAME = 'rpbox-mobile-image-cache-v1'
+import { bumpImageCacheVersion } from '@shared/utils/imageCache'
+
+const IMAGE_CACHE_NAME = 'rpbox-mobile-image-cache-v2'
 const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
+const pending = new Map<string, Promise<Blob>>()
 
-function normalizeApiOrigin(apiBase: string): string {
-  if (apiBase.startsWith('http://') || apiBase.startsWith('https://')) {
-    return apiBase.replace(/\/api\/v1\/?$/, '')
-  }
-  return ''
-}
-
-const API_ORIGIN = normalizeApiOrigin(API_BASE)
-
-function canUseCacheApi() {
-  return typeof window !== 'undefined' && 'caches' in window
-}
-
-function resolveUrl(raw: string) {
-  if (!raw) return ''
+function apiImage(raw: string) {
   try {
-    const base = API_ORIGIN || window.location.origin
-    return new URL(raw, base).toString()
+    const base = new URL(API_BASE, window.location.href)
+    const url = new URL(raw, base.origin)
+    if (!/^https?:$/.test(url.protocol) || url.origin !== base.origin) return
+    return url
   } catch {
-    return raw
+    return
   }
 }
 
-function isHttpUrl(raw: string) {
-  if (!raw || raw.startsWith('data:')) return false
+// Cache Storage ignores HTTP expiration. Only use it for immutable public
+// resources. Mutable images and private portraits use the WebView HTTP cache.
+function isPublicImage(url: URL) {
+  const path = url.pathname
+  if (/^\/api\/v1\/icons\/[\w-]+$/.test(path)) return true
+  if (/^\/uploads\/.*\/[a-f0-9]{32}\.(gif|jpe?g|png|webp)$/i.test(path)) return true
+  return !!url.searchParams.get('v') && (
+    /^\/api\/v1\/images\/(post-cover|item-preview|guild-avatar|guild-banner|user-avatar)\/\d+$/.test(path)
+    || /^\/api\/v1\/items\/\d+\/images\/\d+$/.test(path)
+    || path.startsWith('/emotes/')
+  )
+}
+
+function isImmutable(response: Response) {
+  const policy = response.headers.get('Cache-Control') || ''
+  return response.status === 200 && !response.redirected
+    && response.headers.get('Content-Type')?.startsWith('image/')
+    && /\bpublic\b/i.test(policy) && /\bimmutable\b/i.test(policy)
+    && !/\b(private|no-store|no-cache)\b/i.test(policy)
+}
+
+async function loadPublicImage(url: string): Promise<Blob> {
+  let cache: Cache | undefined
   try {
-    const url = new URL(raw)
-    return url.protocol === 'http:' || url.protocol === 'https:'
+    cache = await caches.open(IMAGE_CACHE_NAME)
+    const hit = await cache.match(url)
+    if (hit && isImmutable(hit)) return await hit.blob()
   } catch {
-    return false
+    // Quota and storage errors must not prevent rendering.
   }
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Image request failed: ' + response.status)
+  if (cache && isImmutable(response)) {
+    try {
+      await cache.put(url, response.clone())
+    } catch {
+      // Still display the response we already downloaded.
+    }
+  }
+  return response.blob()
 }
 
-function isCacheableUrl(raw: string) {
-  if (!isHttpUrl(raw)) return false
-  try {
-    const url = new URL(raw)
-    return (
-      url.pathname.includes('/api/v1/images') ||
-      url.pathname.includes('/uploads/') ||
-      url.pathname.includes('/emotes/')
-    )
-  } catch {
-    return false
+// Each component owns its object URL and can revoke it independently.
+async function sharedObjectUrl(key: string, load: () => Promise<Blob>) {
+  let request = pending.get(key)
+  if (!request) {
+    request = load().finally(() => pending.delete(key))
+    pending.set(key, request)
   }
+  return URL.createObjectURL(await request)
 }
 
-function buildAuthHeaders() {
+export async function getCachedImageObjectUrl(raw: string) {
+  const url = apiImage(raw)
+  if (!url || !isPublicImage(url) || typeof caches === 'undefined') return ''
+  return sharedObjectUrl(url.href, () => loadPublicImage(url.href))
+}
+
+export async function fetchImageObjectUrlWithAuth(raw: string) {
+  const url = apiImage(raw)
+  if (!url || !url.pathname.startsWith('/api/v1/images/')) return ''
   const token = localStorage.getItem('token')
-  const headers: Record<string, string> = {}
-  if (token) headers.Authorization = `Bearer ${token}`
-  return headers
-}
-
-function buildCacheKeyRequest(url: string) {
-  return new Request(url, { method: 'GET', credentials: 'include' })
-}
-
-async function fetchImage(url: string, withAuth: boolean) {
-  return fetch(url, {
-    method: 'GET',
-    headers: withAuth ? buildAuthHeaders() : undefined,
-    credentials: 'include',
-    mode: 'cors',
+  if (!token) return ''
+  return sharedObjectUrl(token + '\n' + url.href, async () => {
+    const response = await fetch(url.href, { headers: { Authorization: 'Bearer ' + token } })
+    if (!response.ok) throw new Error('Image request failed: ' + response.status)
+    return response.blob()
   })
 }
 
-async function responseToObjectUrl(response: Response) {
-  const blob = await response.blob()
-  return URL.createObjectURL(blob)
-}
-
-export async function getCachedImageObjectUrl(rawUrl: string) {
-  const source = resolveUrl(rawUrl)
-  if (!canUseCacheApi() || !isCacheableUrl(source)) return ''
-  try {
-    const cache = await caches.open(IMAGE_CACHE_NAME)
-    const cached = await cache.match(buildCacheKeyRequest(source))
-    if (cached) {
-      return responseToObjectUrl(cached)
-    }
-    return ''
-  } catch {
-    return ''
-  }
-}
-
-export async function warmImageCache(rawUrl: string) {
-  const source = resolveUrl(rawUrl)
-  if (!canUseCacheApi() || !isCacheableUrl(source)) return false
-  try {
-    const cache = await caches.open(IMAGE_CACHE_NAME)
-    const cacheKey = buildCacheKeyRequest(source)
-    const cached = await cache.match(cacheKey)
-    if (cached) return true
-
-    const network = await fetchImage(source, false)
-    if (!network.ok) return false
-    await cache.put(cacheKey, network.clone())
-    return true
-  } catch {
-    return false
-  }
-}
-
-export async function fetchImageObjectUrlWithAuth(rawUrl: string) {
-  const source = resolveUrl(rawUrl)
-  if (!isHttpUrl(source)) return ''
-  try {
-    if (!canUseCacheApi() || !isCacheableUrl(source)) {
-      const network = await fetchImage(source, true)
-      if (!network.ok) return ''
-      return responseToObjectUrl(network)
-    }
-
-    const cache = await caches.open(IMAGE_CACHE_NAME)
-    const cacheKey = buildCacheKeyRequest(source)
-    const cached = await cache.match(cacheKey)
-    if (cached) {
-      return responseToObjectUrl(cached)
-    }
-
-    const network = await fetchImage(source, true)
-    if (!network.ok) return ''
-    await cache.put(cacheKey, network.clone())
-    return responseToObjectUrl(network)
-  } catch {
-    return ''
-  }
-}
-
 export async function clearImageCache() {
-  if (!canUseCacheApi()) return false
-  try {
-    return await caches.delete(IMAGE_CACHE_NAME)
-  } catch {
-    return false
+  bumpImageCacheVersion()
+  if (typeof caches !== 'undefined') {
+    try {
+      await Promise.all([caches.delete(IMAGE_CACHE_NAME), caches.delete('rpbox-mobile-image-cache-v1')])
+    } catch {
+      // The new cv already bypasses older entries.
+    }
   }
+  return true
 }

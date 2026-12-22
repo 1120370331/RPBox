@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { resolveApiUrl } from '@/api/image'
+import { itemPreviewUrl, resolveApiUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
 import MobileEmojiPicker from '@/components/MobileEmojiPicker.vue'
@@ -64,11 +64,7 @@ const detailContentRef = ref<HTMLElement | null>(null)
 
 const itemId = computed(() => Number(route.params.id))
 const exportableImportCode = computed(() => item.value?.import_code?.trim() || item.value?.raw_data?.trim() || '')
-const previewUrl = computed(() => {
-  if (!item.value) return ''
-  if (item.value.preview_image_url) return resolveApiUrl(item.value.preview_image_url)
-  return resolveApiUrl(`/api/v1/images/item-preview/${item.value.id}?w=900&q=80`)
-})
+const previewUrl = computed(() => item.value ? itemPreviewUrl(item.value, 900) : '')
 const itemDescriptionHtml = computed(() => {
   void emoteVersion.value
   return sanitizeRichHtml(renderTextWithEmotes(item.value?.description || ''))
@@ -517,8 +513,8 @@ onMounted(async () => {
 
       <template v-else>
         <article class="item-main">
-          <button class="preview-btn" @click="openImagePreview(previewUrl)">
-            <CachedImage :src="previewUrl" class="preview" alt="" :auth-fetch="true" />
+          <button v-if="previewUrl" class="preview-btn" @click="openImagePreview(previewUrl)">
+            <CachedImage :src="previewUrl" class="preview" alt="" />
           </button>
           <h2>{{ item.name }}</h2>
           <div v-if="author" class="author-row">

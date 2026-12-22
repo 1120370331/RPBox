@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,7 +78,7 @@ func (s *Server) listEmotePacks(c *gin.Context) {
 				ID:     item.ID,
 				Name:   item.Name,
 				Text:   item.Text,
-				URL:    resolveEmoteURL(c, item.File),
+				URL:    s.resolveEmoteURL(c, item.File),
 				Width:  width,
 				Height: height,
 			})
@@ -84,7 +86,7 @@ func (s *Server) listEmotePacks(c *gin.Context) {
 		packs = append(packs, emotePackResponse{
 			ID:      pack.ID,
 			Name:    pack.Name,
-			IconURL: resolveEmoteURL(c, pack.Icon),
+			IconURL: s.resolveEmoteURL(c, pack.Icon),
 			Items:   items,
 		})
 	}
@@ -92,12 +94,42 @@ func (s *Server) listEmotePacks(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"packs": packs})
 }
 
-func resolveEmoteURL(c *gin.Context, raw string) string {
+func (s *Server) resolveEmoteURL(c *gin.Context, raw string) string {
 	if raw == "" {
 		return ""
 	}
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		return raw
 	}
+	relative := strings.TrimPrefix(raw, "/")
+	if strings.HasPrefix(relative, "emotes/") && filepath.IsLocal(relative) && !strings.ContainsAny(relative, "?#") {
+		if info, err := os.Stat(filepath.Join(s.cfg.Storage.Path, relative)); err == nil && info.Mode().IsRegular() {
+			raw += fmt.Sprintf("?v=%x-%x", info.ModTime().UnixNano(), info.Size())
+		}
+	}
 	return buildPublicURL(c, raw)
+}
+
+func (s *Server) getEmoteFile(c *gin.Context) {
+	root := http.Dir(filepath.Join(s.cfg.Storage.Path, "emotes"))
+	file, err := root.Open(c.Param("filepath"))
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	if strings.HasPrefix(mime.TypeByExtension(filepath.Ext(info.Name())), "image/") {
+		cacheControl := publicImageCache
+		if c.Query("v") != "" {
+			cacheControl = immutableImageCache
+		}
+		c.Header("Cache-Control", cacheControl)
+		c.Header("ETag", fmt.Sprintf(`W/"%x-%x"`, info.ModTime().UnixNano(), info.Size()))
+	}
+	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
 }

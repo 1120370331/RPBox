@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useNotificationStore } from '../stores/notification'
 import { getNotifications, markNotificationAsRead, markAllNotificationsAsRead, deleteNotification, deleteAllNotifications, type Notification } from '../api/notification'
 import { buildNameStyle } from '@/utils/userNameStyle'
+import ItemUpdateActions from '@/components/ItemUpdateActions.vue'
 
 const router = useRouter()
 const notificationStore = useNotificationStore()
@@ -263,8 +264,9 @@ function getTypeBadge(type: string): string {
               </div>
 
               <!-- 悬停操作按钮 -->
+              <ItemUpdateActions v-if="notification.target_type === 'item_update'" :id="notification.target_id" @click="handleMarkAsRead(notification)" />
               <div class="notification-actions">
-                <button class="action-btn primary" @click.stop="handleNotificationClick(notification)">
+                <button v-if="notification.target_type !== 'item_update'" class="action-btn primary" @click.stop="handleNotificationClick(notification)">
                   查看详情
                 </button>
                 <button v-if="!notification.is_read" class="action-btn secondary" @click.stop="handleMarkAsRead(notification)">

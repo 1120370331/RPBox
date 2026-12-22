@@ -9,6 +9,9 @@ import { useUserStore } from '@/stores/user'
 import ImageCropperDialog from '@/components/ImageCropperDialog.vue'
 import TiptapEditor from '@/components/TiptapEditor.vue'
 import CollectionSelector from '@/components/CollectionSelector.vue'
+import ItemAutoUpdateSettings from '@shared/components/ItemAutoUpdateSettings.vue'
+import { itemUpdateOptions } from '@shared/api/itemUpdate'
+import ItemUpdateActions from '@/components/ItemUpdateActions.vue'
 import { getItemCollection, addItemToCollection, removeItemFromCollection } from '@/api/collection'
 
 const router = useRouter()
@@ -58,6 +61,11 @@ const originalTags = ref<number[]>([])
 
 // 是否有待审核的编辑
 const hasPendingEdit = ref(false)
+const autoUpdate = ref(false)
+const savedAutoUpdate = ref<boolean>()
+const proposalID = ref<number>()
+const fullSource = ref('')
+const sourceBlocked = ref(false)
 
 // 合集
 const selectedCollectionId = ref<number | null>(null)
@@ -85,17 +93,21 @@ async function loadItem() {
     const res: any = await getItem(id)
     if (res.code === 0 && res.data?.item) {
       item.value = res.data.item
-      form.value.name = res.data.item.name
-      form.value.description = res.data.item.description
-      form.value.detail_content = res.data.item.detail_content || ''
-      form.value.icon = res.data.item.icon
-      form.value.preview_image = res.data.item.preview_image || ''
-      form.value.import_code = res.data.item.import_code || ''
-      form.value.requires_permission = res.data.item.requires_permission || false
-      form.value.enable_watermark = res.data.item.enable_watermark ?? true
+      savedAutoUpdate.value = res.data.auto_update_enabled
+      autoUpdate.value = savedAutoUpdate.value ?? false
+      proposalID.value = res.data.auto_update_proposal_id
+      const editable = res.data.pending_edit ?? res.data.item
+      form.value.name = editable.name
+      form.value.description = editable.description
+      form.value.detail_content = editable.detail_content || ''
+      form.value.icon = editable.icon
+      form.value.preview_image = editable.preview_image || ''
+      form.value.import_code = editable.import_code || ''
+      form.value.requires_permission = editable.requires_permission || false
+      form.value.enable_watermark = editable.enable_watermark ?? true
       form.value.status = res.data.item.status
-      form.value.is_public = res.data.item.is_public ?? true
-      previewImagePreview.value = res.data.item.preview_image || res.data.item.preview_image_url || ''
+      form.value.is_public = editable.is_public ?? true
+      previewImagePreview.value = editable.preview_image || ''
       hasPendingEdit.value = !!res.data.pending_edit
 
       // 如果是画作类型，加载图片
@@ -288,6 +300,7 @@ function getTotalImageCount() {
 }
 
 async function handleSubmit(status: 'draft' | 'published') {
+  if (autoUpdate.value && sourceBlocked.value) return
   if (!form.value.name?.trim()) {
     toast.info(t('market.edit.form.nameRequired'))
     return
@@ -303,7 +316,10 @@ async function handleSubmit(status: 'draft' | 'published') {
   try {
     const id = Number(route.params.id)
     form.value.status = status
-    await updateItem(id, form.value)
+    const result = await updateItem(id, {
+      ...form.value,
+      auto_update: savedAutoUpdate.value === undefined ? undefined : itemUpdateOptions(autoUpdate.value, savedAutoUpdate.value, fullSource.value),
+    }) as { settings_only?: boolean }
 
     // 更新标签
     const addedTags = selectedTags.value.filter(t => !originalTags.value.includes(t))
@@ -349,7 +365,9 @@ async function handleSubmit(status: 'draft' | 'published') {
       }
     }
 
-    if (item.value?.status === 'published' && status === 'published') {
+    if (result.settings_only) {
+      toast.success(t('market.autoUpdate.saved'))
+    } else if (item.value?.status === 'published' && status === 'published') {
       toast.success(t('market.edit.messages.editPending'))
     } else {
       toast.success(t('market.edit.messages.updateSuccess'))
@@ -403,10 +421,10 @@ function getTypeText(type: string) {
           <i class="ri-eye-line"></i>
           {{ t('market.edit.actions.preview') }}
         </button>
-        <button class="draft-btn" @click="handleSubmit('draft')" :disabled="loading">
+        <button class="draft-btn" @click="handleSubmit('draft')" :disabled="loading || (autoUpdate && sourceBlocked)">
           {{ t('market.edit.actions.saveDraft') }}
         </button>
-        <button class="publish-btn" @click="handleSubmit('published')" :disabled="loading">
+        <button class="publish-btn" @click="handleSubmit('published')" :disabled="loading || (autoUpdate && sourceBlocked)">
           <i class="ri-save-line"></i>
           {{ t('market.edit.actions.save') }}
         </button>
@@ -635,6 +653,8 @@ function getTypeText(type: string) {
         ></textarea>
         <p class="hint">{{ t('market.edit.form.importCodeHint') }}</p>
       </div>
+      <ItemAutoUpdateSettings v-if="savedAutoUpdate !== undefined" v-model="autoUpdate" v-model:source="fullSource" :saved="savedAutoUpdate" @file-blocked="sourceBlocked = $event" />
+      <ItemUpdateActions v-if="autoUpdate && proposalID" :id="proposalID" :key="proposalID" />
     </div>
   </div>
 </template>

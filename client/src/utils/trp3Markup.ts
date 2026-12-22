@@ -1,3 +1,4 @@
+import { withImageCacheVersion } from '@shared/utils/imageCache'
 import { sanitizeRichHtml } from './sanitizeHtml'
 import type { TRP3About, TRP3AboutSection } from '@/api/characterCard'
 
@@ -10,7 +11,8 @@ export function normalizeTRP3Icon(value: string) {
 
 export function trp3IconURL(value: string) {
   const name = normalizeTRP3Icon(value)
-  return /^[a-z0-9_-]+$/.test(name) ? `${API_BASE}/icons/${name}` : ''
+  const origin = API_BASE.replace(/\/api\/v1\/?$/, '')
+  return /^[a-z0-9_-]+$/.test(name) ? withImageCacheVersion(API_BASE + '/icons/' + name, origin) : ''
 }
 
 function safeURL(value: string) {

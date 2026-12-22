@@ -10,6 +10,8 @@ import { useUserStore } from '@/stores/user'
 import ImageCropperDialog from '@/components/ImageCropperDialog.vue'
 import TiptapEditor from '@/components/TiptapEditor.vue'
 import CollectionSelector from '@/components/CollectionSelector.vue'
+import ItemAutoUpdateSettings from '@shared/components/ItemAutoUpdateSettings.vue'
+import { itemUpdateOptions } from '@shared/api/itemUpdate'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -17,6 +19,10 @@ const toast = useToast()
 const userStore = useUserStore()
 const loading = ref(false)
 const uploadingImage = ref(false)
+const autoUpdate = ref(false)
+const fullSource = ref('')
+const sourceBlocked = ref(false)
+const supportsUpdates = computed(() => ['item', 'game'].includes(form.value.type))
 
 const itemTags = ref<Tag[]>([])
 const previewImageInput = ref<HTMLInputElement | null>(null)
@@ -107,6 +113,7 @@ async function loadTags() {
 
 // 提交表单
 async function handleSubmit(status: 'draft' | 'published') {
+  if (supportsUpdates.value && autoUpdate.value && sourceBlocked.value) return
   // 画作类型需要至少一张图片
   if (isArtwork.value) {
     if (!form.value.name) {
@@ -128,7 +135,10 @@ async function handleSubmit(status: 'draft' | 'published') {
   form.value.status = status
   loading.value = true
   try {
-    const res: any = await createItem(form.value)
+    const res: any = await createItem({
+      ...form.value,
+      auto_update: supportsUpdates.value ? itemUpdateOptions(autoUpdate.value, false, fullSource.value) : undefined,
+    })
     if (res.code === 0 || res.data) {
       const itemId = res.data.id
 
@@ -477,6 +487,8 @@ loadTags()
           <p class="hint">{{ t('market.upload.form.importCodeHint') }}</p>
         </div>
 
+        <ItemAutoUpdateSettings v-if="supportsUpdates" v-model="autoUpdate" v-model:source="fullSource" @file-blocked="sourceBlocked = $event" />
+
         <!-- 标签选择 -->
         <div class="form-group" v-if="itemTags.length > 0">
           <label>{{ t('market.upload.form.tags') }}</label>
@@ -510,10 +522,10 @@ loadTags()
           <button type="button" class="preview-btn" @click="handlePreview" :disabled="loading">
             <i class="ri-eye-line"></i> {{ t('market.upload.actions.preview') }}
           </button>
-          <button type="button" class="draft-btn" @click="handleSubmit('draft')" :disabled="loading">
+          <button type="button" class="draft-btn" @click="handleSubmit('draft')" :disabled="loading || (supportsUpdates && autoUpdate && sourceBlocked)">
             {{ t('market.upload.actions.saveDraft') }}
           </button>
-          <button type="button" class="publish-btn" @click="handleSubmit('published')" :disabled="loading">
+          <button type="button" class="publish-btn" @click="handleSubmit('published')" :disabled="loading || (supportsUpdates && autoUpdate && sourceBlocked)">
             <i class="ri-upload-line"></i> {{ t('market.upload.actions.publish') }}
           </button>
         </div>

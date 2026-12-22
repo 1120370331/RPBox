@@ -1,3 +1,4 @@
+import { resolveMediaUrl } from '@shared/utils/imageCache'
 import request from './request'
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1'
@@ -23,9 +24,6 @@ export function listEmotePacks() {
   return request.get<{ packs: EmotePack[] }>('/emotes')
 }
 
-export function resolveEmoteUrl(url: string) {
-  if (!url) return url
-  if (url.startsWith('http://') || url.startsWith('https://')) return url
-  if (url.startsWith('/')) return `${API_HOST}${url}`
-  return `${API_HOST}/${url}`
+export function resolveEmoteUrl(value: string) {
+  return resolveMediaUrl(value, API_HOST)
 }

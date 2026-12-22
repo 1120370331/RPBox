@@ -220,6 +220,8 @@ func Init(cfg *config.DatabaseConfig) error {
 		&model.ItemView{},
 		&model.ItemDownload{},
 		&model.ItemPendingEdit{},
+		&model.ItemUpdateSource{},
+		&model.ItemUpdateProposal{},
 		&model.ItemImage{},
 		&model.Post{},
 		&model.PostEditRequest{},

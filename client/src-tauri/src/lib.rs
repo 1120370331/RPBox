@@ -944,6 +944,10 @@ pub fn run() {
             install_addon_from_url,
             uninstall_addon,
             scan_chat_logs,
+            chat_log::history::import_chat_history,
+            chat_log::history::load_chat_history,
+            chat_log::history::mark_chat_archived,
+            chat_log::history::chat_history_profiles,
             save_text_file,
             save_binary_file
         ])

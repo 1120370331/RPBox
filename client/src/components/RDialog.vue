@@ -176,7 +176,7 @@ const typeColors = {
 .r-dialog__btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .r-dialog__btn--cancel {
-  background: var(--btn-secondary-bg);
+  background: var(--btn-secondary-bg, var(--color-primary-light));
   color: var(--color-text-main);
 }
 .r-dialog__btn--cancel:hover {
@@ -184,11 +184,11 @@ const typeColors = {
 }
 
 .r-dialog__btn--confirm {
-  background: var(--btn-primary-bg);
+  background: var(--btn-primary-bg, var(--color-primary));
   color: var(--btn-primary-text);
 }
 .r-dialog__btn--confirm:hover {
-  background: var(--btn-primary-hover);
+  background: var(--btn-primary-hover, var(--color-primary-hover));
 }
 
 .r-dialog__btn--danger {

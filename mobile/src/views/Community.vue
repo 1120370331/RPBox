@@ -3,7 +3,7 @@ import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { listPosts, type PostWithAuthor, type ListPostsParams } from '@/api/post'
-import { resolveApiUrl } from '@/api/image'
+import { postCoverUrl, resolveApiUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 import MobilePagination from '@/components/MobilePagination.vue'
 import { getCachedListState, restoreScrollTop, useListStateCache } from '@/utils/listState'
@@ -136,10 +136,6 @@ function formatDate(dateStr: string) {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
-function postCoverUrl(post: PostWithAuthor) {
-  return resolveApiUrl(post.cover_image_url || '')
-}
-
 function categoryLabel(category?: string) {
   if (!category) return ''
   return categoryLabelMap.value[category] || category
@@ -256,7 +252,7 @@ onUnmounted(() => {
                 v-if="post.author_avatar"
                 :src="resolveApiUrl(post.author_avatar)"
                 class="author-avatar"
-                alt=""
+                loading="lazy" alt=""
               />
               <i v-else class="ri-user-3-fill avatar-icon" />
               <span

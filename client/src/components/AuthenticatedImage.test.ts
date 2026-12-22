@@ -90,6 +90,27 @@ describe('AuthenticatedImage', () => {
     wrapper.unmount()
   })
 
+  it('shares pending gallery requests until the last reader leaves, scoped to the current account', async () => {
+    const opts = {
+      props: { src: '/api/v1/images/character-card-portrait-gallery/1?portrait_id=7&v=2' },
+      global: { plugins: [i18n] },
+    }
+    fetchMock.mockImplementation(() => new Promise(() => {}))
+    localStorage.setItem('token', 'first')
+    const frame = mount(AuthenticatedImage, opts)
+    const thumb = mount(AuthenticatedImage, opts)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const signal = fetchMock.mock.calls[0][1].signal as AbortSignal
+    frame.unmount()
+    expect(signal.aborted).toBe(false)
+    localStorage.setItem('token', 'second')
+    const other = mount(AuthenticatedImage, opts)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    thumb.unmount()
+    expect(signal.aborted).toBe(true)
+    other.unmount()
+  })
+
   it('aborts an in-flight request when the source changes', async () => {
     let resolveFirst!: (value: unknown) => void
     const firstRequest = new Promise((resolve) => {

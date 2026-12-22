@@ -27,6 +27,10 @@ import { resolveApiUrl } from '@/api/image'
 import { getPresetTags, type Tag } from '@/api/tag'
 import MobileCollectionSelector from '@/components/MobileCollectionSelector.vue'
 import MobileRichEditor from '@/components/MobileRichEditor.vue'
+import ItemAutoUpdateSettings from '@shared/components/ItemAutoUpdateSettings.vue'
+import { itemUpdateOptions } from '@shared/api/itemUpdate'
+import ItemUpdateActions from '@client/components/ItemUpdateActions.vue'
+import { copyTextToClipboard } from '@/utils/mobileShare'
 import NativeImageSourceDialog from '@/components/NativeImageSourceDialog.vue'
 import {
   canUseNativeImagePicker,
@@ -53,6 +57,11 @@ const toast = useToastStore()
 
 const loading = ref(false)
 const saving = ref(false)
+const autoUpdate = ref(false)
+const savedAutoUpdate = ref<boolean>()
+const proposalID = ref<number>()
+const fullSource = ref('')
+const sourceBlocked = ref(false)
 const deleting = ref(false)
 const coverUploading = ref(false)
 const showDeleteDialog = ref(false)
@@ -86,6 +95,7 @@ const form = ref<ItemEditorForm>({
 const itemId = computed(() => Number(route.params.id))
 const isEdit = computed(() => Number.isFinite(itemId.value) && itemId.value > 0)
 const isArtwork = computed(() => form.value.type === 'artwork')
+const canSetUpdates = computed(() => ['item', 'game'].includes(form.value.type) && (!isEdit.value || savedAutoUpdate.value !== undefined))
 const pageTitle = computed(() => isEdit.value ? t('market.editor.editTitle') : t('market.editor.createTitle'))
 const visibleExistingImages = computed(() => existingImages.value.filter((img) => !deletedImageIds.value.includes(img.id)))
 const totalArtworkImages = computed(() => visibleExistingImages.value.length + newImages.value.length)
@@ -95,18 +105,22 @@ async function loadItemForEdit() {
   loading.value = true
   try {
     const res = await getItem(itemId.value)
+    savedAutoUpdate.value = res.auto_update_enabled
+    autoUpdate.value = res.auto_update_enabled ?? false
+    proposalID.value = res.auto_update_proposal_id
+    const editable = { ...res.item, ...res.pending_edit }
     form.value = {
-      name: res.item.name || '',
+      name: editable.name || '',
       type: res.item.type || 'item',
-      description: res.item.description || '',
-      detail_content: res.item.detail_content || '',
-      import_code: res.item.import_code || '',
-      preview_image: res.item.preview_image || '',
+      description: editable.description || '',
+      detail_content: editable.detail_content || '',
+      import_code: editable.import_code || '',
+      preview_image: editable.preview_image || '',
       status: res.item.status === 'draft' ? 'draft' : 'published',
-      is_public: res.item.is_public ?? true,
-      enable_watermark: res.item.enable_watermark ?? true,
+      is_public: editable.is_public ?? true,
+      enable_watermark: editable.enable_watermark ?? true,
     }
-    coverPreview.value = resolveApiUrl(res.item.preview_image || res.item.preview_image_url || '')
+    coverPreview.value = resolveApiUrl(editable.preview_image || '')
     existingImages.value = res.images || []
 
     const collectionRes = await getItemCollection(itemId.value)
@@ -308,6 +322,7 @@ function buildPayload(status: 'draft' | 'published'): UpdateItemRequest & Pick<C
     description: form.value.description.trim(),
     detail_content: form.value.detail_content.trim(),
     import_code: form.value.import_code,
+    auto_update: canSetUpdates.value ? itemUpdateOptions(autoUpdate.value, savedAutoUpdate.value ?? false, fullSource.value) : undefined,
     preview_image: form.value.preview_image,
     status,
     is_public: form.value.is_public,
@@ -321,6 +336,7 @@ function handleDetailContentChange(value: string) {
 }
 
 async function submit(status: 'draft' | 'published') {
+  if (canSetUpdates.value && autoUpdate.value && sourceBlocked.value) return
   if (!validateForm()) return
 
   saving.value = true
@@ -480,6 +496,9 @@ onMounted(async () => {
             <textarea v-model="form.import_code" rows="6" />
           </label>
 
+          <ItemAutoUpdateSettings v-if="canSetUpdates" v-model="autoUpdate" v-model:source="fullSource" :saved="savedAutoUpdate" @file-blocked="sourceBlocked = $event" />
+          <ItemUpdateActions v-if="autoUpdate && proposalID" :key="proposalID" :id="proposalID" :copy-text="copyTextToClipboard" />
+
           <div v-if="itemTags.length" class="field">
             <span>{{ $t('market.editor.tags') }}</span>
             <div class="tag-list">
@@ -543,10 +562,10 @@ onMounted(async () => {
         </section>
 
         <section class="action-bar">
-          <button type="button" class="action-btn" :disabled="saving" @click="submit('draft')">
+          <button type="button" class="action-btn" :disabled="saving || (canSetUpdates && autoUpdate && sourceBlocked)" @click="submit('draft')">
             {{ $t('market.editor.saveDraft') }}
           </button>
-          <button type="button" class="action-btn primary" :disabled="saving" @click="submit('published')">
+          <button type="button" class="action-btn primary" :disabled="saving || (canSetUpdates && autoUpdate && sourceBlocked)" @click="submit('published')">
             {{ $t('market.editor.publish') }}
           </button>
           <button v-if="isEdit" type="button" class="action-btn danger" :disabled="saving" @click="showDeleteDialog = true">

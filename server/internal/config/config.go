@@ -11,19 +11,21 @@ import (
 )
 
 type Config struct {
-	Server     ServerConfig     `mapstructure:"server"`
-	Database   DatabaseConfig   `mapstructure:"database"`
-	JWT        JWTConfig        `mapstructure:"jwt"`
-	Storage    StorageConfig    `mapstructure:"storage"`
-	OSS        OSSConfig        `mapstructure:"oss"`
-	Backup     BackupConfig     `mapstructure:"backup"`
-	Updater    UpdaterConfig    `mapstructure:"updater"`
-	CurseForge CurseForgeConfig `mapstructure:"curseforge"`
-	TRP3Addons TRP3AddonsConfig `mapstructure:"trp3_addons"`
-	Redis      RedisConfig      `mapstructure:"redis"`
-	SMTP       SMTPConfig       `mapstructure:"smtp"`
-	CORS       CORSConfig       `mapstructure:"cors"`
-	RateLimit  RateLimitConfig  `mapstructure:"rate_limit"`
+	Server       ServerConfig       `mapstructure:"server"`
+	Database     DatabaseConfig     `mapstructure:"database"`
+	JWT          JWTConfig          `mapstructure:"jwt"`
+	Storage      StorageConfig      `mapstructure:"storage"`
+	OSS          OSSConfig          `mapstructure:"oss"`
+	Backup       BackupConfig       `mapstructure:"backup"`
+	Updater      UpdaterConfig      `mapstructure:"updater"`
+	CurseForge   CurseForgeConfig   `mapstructure:"curseforge"`
+	TRP3Addons   TRP3AddonsConfig   `mapstructure:"trp3_addons"`
+	Redis        RedisConfig        `mapstructure:"redis"`
+	SMTP         SMTPConfig         `mapstructure:"smtp"`
+	MailGuard    MailGuardConfig    `mapstructure:"mail_guard"`
+	CORS         CORSConfig         `mapstructure:"cors"`
+	RateLimit    RateLimitConfig    `mapstructure:"rate_limit"`
+	TrafficGuard TrafficGuardConfig `mapstructure:"traffic_guard"`
 }
 
 type UpdaterConfig struct {
@@ -97,8 +99,12 @@ type OSSConfig struct {
 	Prefix          string `mapstructure:"prefix"`
 }
 
+// DefaultBackupRetentionDays is the rolling recovery window for database backups.
+const DefaultBackupRetentionDays = 7
+
 type BackupConfig struct {
 	Enabled         bool            `mapstructure:"enabled"`
+	Incremental     bool            `mapstructure:"incremental"`
 	IntervalMinutes int             `mapstructure:"interval_minutes"`
 	RetentionDays   int             `mapstructure:"retention_days"`
 	LocalDir        string          `mapstructure:"local_dir"`
@@ -171,9 +177,56 @@ type RateLimitConfig struct {
 	API    RateLimitSetting `mapstructure:"api"`
 }
 
+// MailGuardConfig keeps the SMTP budget independent of client CAPTCHA support.
+type MailGuardConfig struct {
+	CaptchaRequired     bool `mapstructure:"captcha_required"`
+	LimitsEnabled       bool `mapstructure:"limits_enabled"`
+	EmailHourly         int  `mapstructure:"email_hourly"`
+	EmailDaily          int  `mapstructure:"email_daily"`
+	IPHourly            int  `mapstructure:"ip_hourly"`
+	GlobalHourly        int  `mapstructure:"global_hourly"`
+	GlobalDaily         int  `mapstructure:"global_daily"`
+	ResetReservePercent int  `mapstructure:"reset_reserve_percent"`
+}
+
+func (g MailGuardConfig) validate() error {
+	if !g.LimitsEnabled {
+		return nil
+	}
+	if g.EmailHourly < 1 || g.EmailDaily < g.EmailHourly || g.IPHourly < 1 ||
+		g.GlobalHourly < 1 || g.GlobalDaily < g.GlobalHourly ||
+		g.ResetReservePercent < 0 || g.ResetReservePercent >= 100 {
+		return fmt.Errorf("invalid mail_guard budget: require positive limits, daily >= hourly, reset reserve 0..99 percent")
+	}
+	return nil
+}
+
 type RateLimitSetting struct {
 	RPS   float64 `mapstructure:"rps"`
 	Burst int     `mapstructure:"burst"`
+}
+
+// TrafficGuardConfig limits HTTP response data, independently of request rate.
+type TrafficGuardConfig struct {
+	Enabled         bool  `mapstructure:"enabled" json:"enabled"`
+	IPTenMinuteMiB  int64 `mapstructure:"ip_ten_minute_mib" json:"ip_ten_minute_mib"`
+	IPDayMiB        int64 `mapstructure:"ip_day_mib" json:"ip_day_mib"`
+	BanMinutes      int   `mapstructure:"ban_minutes" json:"ban_minutes"`
+	RateRejections  int   `mapstructure:"rate_rejections" json:"rate_rejections"`
+	BurstMiB        int64 `mapstructure:"burst_mib" json:"burst_mib"`
+	RefillMiBPerDay int64 `mapstructure:"refill_mib_per_day" json:"refill_mib_per_day"`
+}
+
+func (g TrafficGuardConfig) validate() error {
+	if !g.Enabled {
+		return nil
+	}
+	if g.IPTenMinuteMiB < 1 || g.IPDayMiB < g.IPTenMinuteMiB || g.BurstMiB < g.IPTenMinuteMiB ||
+		g.RefillMiBPerDay < 1 || g.BanMinutes < 1 || g.BanMinutes > 1440 || g.RateRejections < 1 ||
+		max(g.IPDayMiB, g.BurstMiB, g.RefillMiBPerDay) > 1<<30 {
+		return fmt.Errorf("invalid traffic_guard limits: positive MiB values required, ip_ten_minute_mib must fit ip_day_mib and burst_mib, ban_minutes must be 1..1440, rate_rejections must be positive")
+	}
+	return nil
 }
 
 func Load() (*Config, error) {
@@ -203,12 +256,13 @@ func Load() (*Config, error) {
 	viper.SetDefault("oss.enabled", false)
 	viper.SetDefault("oss.prefix", "images")
 	viper.SetDefault("backup.enabled", false)
-	viper.SetDefault("backup.interval_minutes", 60)
-	viper.SetDefault("backup.retention_days", 30)
+	viper.SetDefault("backup.incremental", false)
+	viper.SetDefault("backup.interval_minutes", 1440)
+	viper.SetDefault("backup.retention_days", DefaultBackupRetentionDays)
 	viper.SetDefault("backup.local_dir", "storage/backups")
 	viper.SetDefault("backup.environment", "")
 	viper.SetDefault("backup.pg_dump_path", "pg_dump")
-	viper.SetDefault("backup.run_on_start", true)
+	viper.SetDefault("backup.run_on_start", false)
 	viper.SetDefault("backup.timeout_minutes", 60)
 	viper.SetDefault("backup.oss.enabled", false)
 	viper.SetDefault("backup.oss.use_internal", false)
@@ -223,6 +277,21 @@ func Load() (*Config, error) {
 	viper.SetDefault("rate_limit.auth.burst", 3)
 	viper.SetDefault("rate_limit.api.rps", 30)
 	viper.SetDefault("rate_limit.api.burst", 60)
+	viper.SetDefault("mail_guard.captcha_required", false)
+	viper.SetDefault("mail_guard.limits_enabled", false)
+	viper.SetDefault("mail_guard.email_hourly", 3)
+	viper.SetDefault("mail_guard.email_daily", 6)
+	viper.SetDefault("mail_guard.ip_hourly", 15)
+	viper.SetDefault("mail_guard.global_hourly", 30)
+	viper.SetDefault("mail_guard.global_daily", 120)
+	viper.SetDefault("mail_guard.reset_reserve_percent", 20)
+	viper.SetDefault("traffic_guard.enabled", true)
+	viper.SetDefault("traffic_guard.ip_ten_minute_mib", 512)
+	viper.SetDefault("traffic_guard.ip_day_mib", 1536)
+	viper.SetDefault("traffic_guard.ban_minutes", 30)
+	viper.SetDefault("traffic_guard.rate_rejections", 60)
+	viper.SetDefault("traffic_guard.burst_mib", 2048)
+	viper.SetDefault("traffic_guard.refill_mib_per_day", 6144)
 	viper.SetDefault("curseforge.enabled", true)
 	viper.SetDefault("curseforge.api_key", "")
 	viper.SetDefault("curseforge.base_url", "https://api.curseforge.com")
@@ -265,6 +334,12 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	if err := validateJWTConfig(cfg.Server.Mode, cfg.JWT.Secret); err != nil {
+		return nil, err
+	}
+	if err := cfg.TrafficGuard.validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.MailGuard.validate(); err != nil {
 		return nil, err
 	}
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fetchImageBlob } from '@/utils/imageCache'
 import { getCharacterCardPortraitUrl, type CharacterCard } from '@/api/characterCard'
 
 const props = withDefaults(defineProps<{
@@ -48,13 +49,7 @@ async function loadPortrait() {
   const controller = new AbortController()
   abortController = controller
   try {
-    const authToken = localStorage.getItem('token')
-    const response = await fetch(sourceUrl.value, {
-      headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error(`portrait request failed: ${response.status}`)
-    const blob = await response.blob()
+    const blob = await fetchImageBlob(sourceUrl.value, controller.signal)
     if (token !== requestToken) return
     objectUrl.value = URL.createObjectURL(blob)
   } catch (error: unknown) {

@@ -19,7 +19,7 @@ import {
   type CharacterCardPortrait,
   type UpdateCharacterCardRequest,
 } from '@/api/characterCard'
-import { resolveApiUrl } from '@/api/image'
+import { portraitThumbnailUrl, resolveApiUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 import MobileRichEditor from '@/components/MobileRichEditor.vue'
 import NativeImageSourceDialog from '@/components/NativeImageSourceDialog.vue'
@@ -482,7 +482,7 @@ onBeforeUnmount(() => {
               :disabled="busy"
               @click="chooseCover(portrait)"
             >
-              <CachedImage :src="resolveApiUrl(portrait.image_url)" alt="" :auth-fetch="true" />
+              <CachedImage :src="portraitThumbnailUrl(portrait.image_url)" alt="" :auth-fetch="true" />
               <span v-if="portrait.is_cover">{{ t('characterCards.editor.cover') }}</span>
             </button>
             <button

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { resolveMediaUrl } from '@shared/utils/imageCache'
+
+const apiOrigin = (import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1').replace(/\/api\/v1\/?$/, '')
 
 interface Props {
   icon?: string
@@ -12,8 +15,6 @@ const props = withDefaults(defineProps<Props>(), {
   size: 32,
   fallback: '?'
 })
-
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1'
 
 function normalizeIconName(value: string): string {
   const trimmed = value.trim()
@@ -50,9 +51,9 @@ const normalizedIconName = computed(() => {
 
 const iconUrl = computed(() => {
   if (!props.icon) return ''
-  if (isImageUrl.value) return props.icon
+  if (isImageUrl.value) return resolveMediaUrl(props.icon, apiOrigin)
   if (!normalizedIconName.value) return ''
-  return `${API_BASE}/icons/${normalizedIconName.value}`
+  return resolveMediaUrl('/api/v1/icons/' + normalizedIconName.value, apiOrigin)
 })
 
 const sizeStyle = computed(() => {

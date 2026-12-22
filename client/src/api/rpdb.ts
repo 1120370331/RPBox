@@ -1,3 +1,4 @@
+import { resolveMediaUrl } from '@shared/utils/imageCache'
 import request from './request'
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? '/api/v1' : 'http://localhost:8080/api/v1')
@@ -396,8 +397,5 @@ export function exportRPDBList(listId: number, format: 'json' | 'csv' | 'tomtom'
 }
 
 export function resolveRPDBMediaURL(value?: string) {
-  if (!value) return ''
-  if (/^https?:\/\//.test(value) || value.startsWith('data:')) return value
-  if (value.startsWith('/')) return `${API_HOST}${value}`
-  return `${API_HOST}/${value}`
+  return resolveMediaUrl(value, API_HOST)
 }

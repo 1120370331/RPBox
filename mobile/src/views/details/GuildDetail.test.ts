@@ -58,10 +58,6 @@ vi.mock('@/api/guild', () => ({
   listMyApplications: mocks.listMyApplications,
 }))
 
-vi.mock('@/api/image', () => ({
-  resolveApiUrl: (url: string) => url,
-}))
-
 import GuildDetail from './GuildDetail.vue'
 
 let app: App<Element> | null = null

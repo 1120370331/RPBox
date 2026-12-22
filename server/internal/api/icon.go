@@ -77,9 +77,7 @@ func (s *Server) getIcon(c *gin.Context) {
 
 	// 检查缓存
 	if data, contentType, ok := s.readIconCache(filename); ok {
-		c.Header("Content-Type", contentType)
-		c.Header("Cache-Control", "public, max-age=31536000")
-		c.Data(http.StatusOK, contentType, data)
+		serveImageBytes(c, data, contentType, immutableImageCache)
 		return
 	}
 
@@ -97,9 +95,7 @@ func (s *Server) getIcon(c *gin.Context) {
 	// 保存到缓存（忽略错误，缓存失败不影响响应）
 	s.writeIconCache(filename, data, contentType)
 
-	c.Header("Content-Type", contentType)
-	c.Header("Cache-Control", "public, max-age=31536000")
-	c.Data(http.StatusOK, contentType, data)
+	serveImageBytes(c, data, contentType, immutableImageCache)
 }
 
 var errIconNotFound = fmt.Errorf("icon not found")
@@ -159,7 +155,5 @@ func (s *Server) writeIconCache(filename string, data []byte, contentType string
 		return
 	}
 
-	dir := s.iconLocalCacheDir()
-	os.MkdirAll(dir, 0755)
-	os.WriteFile(filepath.Join(dir, filename), data, 0644)
+	writeImageCacheFile(filepath.Join(s.iconLocalCacheDir(), filename), data)
 }

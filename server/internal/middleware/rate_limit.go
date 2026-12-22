@@ -40,6 +40,23 @@ func (l *ipRateLimiter) getLimiter(ip string) *rate.Limiter {
 
 	entry, exists := l.ips[ip]
 	if !exists {
+		// Keep the request limiter bounded even when sources churn faster
+		// than the periodic cleanup. Prefer the coldest of a small sample.
+		if len(l.ips) >= maxClients {
+			var oldest string
+			var lastSeen time.Time
+			sampled := 0
+			for key, candidate := range l.ips {
+				if sampled == 0 || candidate.lastSeen.Before(lastSeen) {
+					oldest, lastSeen = key, candidate.lastSeen
+				}
+				sampled++
+				if sampled == 16 {
+					break
+				}
+			}
+			delete(l.ips, oldest)
+		}
 		entry = &ipLimiter{
 			limiter:  rate.NewLimiter(l.limit, l.burst),
 			lastSeen: time.Now(),
@@ -88,8 +105,9 @@ func rateLimitMiddleware(rps float64, burst int, logOnLimit bool) gin.HandlerFun
 	limiter := newIPRateLimiter(rps, burst, 10*time.Minute)
 
 	return func(c *gin.Context) {
-		ip := c.ClientIP()
+		ip := CanonicalIP(c.ClientIP())
 		if !limiter.getLimiter(ip).Allow() {
+			c.Set(rateRejectionKey, true)
 			if logOnLimit {
 				log.Printf("[RateLimit] ip=%s method=%s path=%s", ip, c.Request.Method, c.Request.URL.Path)
 			}

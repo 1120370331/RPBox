@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import EmailCodeDialog from '@shared/components/EmailCodeDialog.vue'
+import { ref, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { forgotPassword, resetPassword } from '@shared/api/auth'
+import { emailVerification, resetPassword } from '@shared/api/auth'
 import { useToastStore } from '@shared/stores/toast'
 
 const { t } = useI18n()
@@ -15,18 +16,24 @@ const verificationCode = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const countdown = ref(0)
+const emailDialog = ref<InstanceType<typeof EmailCodeDialog> | null>(null)
 const sendingCode = ref(false)
 
 let countdownTimer: number | null = null
 
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
+
 async function handleSendCode() {
+  if (sendingCode.value || countdown.value > 0) return
   if (!email.value) {
     toast.error(t('auth.forgotPassword.emailRequired'))
     return
   }
   sendingCode.value = true
   try {
-    await forgotPassword(email.value)
+    if (!await emailDialog.value?.send(email.value)) return
     toast.success(t('auth.forgotPassword.codeSent'))
     step.value = 'reset'
     countdown.value = 60
@@ -60,6 +67,7 @@ async function handleResetPassword() {
 </script>
 
 <template>
+  <EmailCodeDialog ref="emailDialog" :api="emailVerification" purpose="reset" />
   <div class="forgot-page">
     <div class="forgot-card">
       <div class="forgot-header">
@@ -73,14 +81,14 @@ async function handleResetPassword() {
         <div class="form-group">
           <label>{{ $t('auth.forgotPassword.emailLabel') }}</label>
           <input
-            v-model="email"
+            v-model="email" :disabled="sendingCode"
             type="email"
             :placeholder="$t('auth.forgotPassword.emailPlaceholder')"
             @keyup.enter="handleSendCode"
             required
           />
         </div>
-        <button class="btn-primary" @click="handleSendCode" :disabled="sendingCode">
+        <button class="btn-primary" @click="handleSendCode" :disabled="sendingCode || countdown > 0">
           {{ sendingCode ? $t('auth.forgotPassword.sending') : $t('auth.forgotPassword.sendCode') }}
         </button>
         <p class="hint">{{ $t('auth.forgotPassword.hint') }}</p>
@@ -95,7 +103,7 @@ async function handleResetPassword() {
           <label>{{ $t('auth.forgotPassword.codeLabel') }}</label>
           <div class="verification-group">
             <input v-model="verificationCode" :placeholder="$t('auth.forgotPassword.codePlaceholder')" maxlength="6" required />
-            <button class="btn-resend" @click="handleSendCode" :disabled="countdown > 0">
+            <button class="btn-resend" @click="handleSendCode" :disabled="sendingCode || countdown > 0">
               <span v-if="countdown > 0">{{ countdown }}s</span>
               <span v-else>{{ $t('auth.forgotPassword.resend') }}</span>
             </button>

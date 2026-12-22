@@ -217,7 +217,7 @@ async function savePoster() {
     const outputScale = Math.max(1, Math.min(2, 28000 / Math.max(poster.scrollHeight, 1)))
     const blob = await toBlob(poster, {
       backgroundColor: '#f1e7d4',
-      cacheBust: true,
+      includeQueryParams: true,
       pixelRatio: outputScale,
       skipFonts: true,
     })

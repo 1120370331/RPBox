@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	defaultIntervalMinutes = 60
-	defaultRetentionDays   = 30
+	defaultIntervalMinutes = 1440
 	defaultTimeoutMinutes  = 60
 	runOnStartDelay        = 2 * time.Minute
 )
@@ -52,10 +51,16 @@ func Start(cfg *config.Config) *Service {
 		stopCh: make(chan struct{}),
 	}
 
-	log.Printf("[Backup] enabled interval=%s retention=%dd env=%s",
-		interval, s.retentionDays(), s.environment(),
+	log.Printf("[Backup] enabled interval=%s retention=%dd env=%s incremental=%t",
+		interval, s.retentionDays(), s.environment(), cfg.Backup.Incremental,
 	)
 
+	if cfg.Backup.Incremental {
+		// A deployment must neither trigger another upload nor postpone tomorrow's backup.
+		s.ticker.Stop()
+		go s.scheduleIncremental(interval)
+		return s
+	}
 	if cfg.Backup.RunOnStart {
 		go func() {
 			timer := time.NewTimer(runOnStartDelay)
@@ -108,6 +113,14 @@ func (s *Service) RunOnce() {
 	}
 
 	startedAt := time.Now()
+	if s.cfg.Backup.Incremental {
+		if err := s.runIncremental(); err != nil {
+			log.Printf("[Backup] incremental failed: %v", err)
+			return
+		}
+		log.Printf("[Backup] finished in %s", time.Since(startedAt).Truncate(time.Second))
+		return
+	}
 	filePath, objectKey, err := s.dumpDatabase()
 	if err != nil {
 		log.Printf("[Backup] dump failed: %v", err)
@@ -144,6 +157,13 @@ func (s *Service) dumpDatabase() (string, string, error) {
 	filename := s.backupFileName()
 	fullPath := filepath.Join(localDir, filename)
 	objectKey := s.ossBackupKey(filename)
+	compression := "9"
+	if s.cfg.Backup.Incremental {
+		// Split before compression so a small change doesn't invalidate a whole table.
+		// Never let the legacy *.dump migration job upload the working file.
+		compression = "0"
+		fullPath += ".work"
+	}
 
 	pgDumpPath := strings.TrimSpace(s.cfg.Backup.PGDumpPath)
 	if pgDumpPath == "" {
@@ -164,7 +184,7 @@ func (s *Service) dumpDatabase() (string, string, error) {
 		"-U", s.cfg.Database.User,
 		"-d", s.cfg.Database.DBName,
 		"-F", "c",
-		"-Z", "9",
+		"-Z", compression,
 		"--no-owner",
 		"--no-acl",
 		"-f", fullPath,
@@ -206,7 +226,7 @@ func (s *Service) cleanupOSS() {
 		return
 	}
 
-	cutoff := time.Now().AddDate(0, 0, -retention)
+	cutoff := time.Now().UTC().AddDate(0, 0, -retention)
 	prefix := s.ossBackupPrefix()
 	marker := ""
 
@@ -226,7 +246,7 @@ func (s *Service) cleanupOSS() {
 			if !isBackupObject(obj.Key) {
 				continue
 			}
-			if obj.LastModified.Before(cutoff) {
+			if !obj.LastModified.After(cutoff) {
 				expired = append(expired, obj.Key)
 			}
 		}
@@ -413,7 +433,7 @@ func (s *Service) retentionDays() int {
 	if s.cfg.Backup.RetentionDays > 0 {
 		return s.cfg.Backup.RetentionDays
 	}
-	return defaultRetentionDays
+	return config.DefaultBackupRetentionDays
 }
 
 func (s *Service) dumpTimeout() time.Duration {

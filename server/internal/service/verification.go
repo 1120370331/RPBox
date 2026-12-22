@@ -71,22 +71,5 @@ func (s *VerificationService) VerifyCode(ctx context.Context, email, code string
 func (s *VerificationService) CheckRateLimit(ctx context.Context, email string) (bool, error) {
 	key := fmt.Sprintf("verification:ratelimit:%s", email)
 
-	// 检查是否存在
-	exists, err := s.redis.Exists(ctx, key).Result()
-	if err != nil {
-		return false, fmt.Errorf("check rate limit failed: %w", err)
-	}
-
-	if exists > 0 {
-		// 还在冷却期
-		return false, nil
-	}
-
-	// 设置冷却期（1分钟）
-	err = s.redis.Set(ctx, key, "1", 1*time.Minute).Err()
-	if err != nil {
-		return false, fmt.Errorf("set rate limit failed: %w", err)
-	}
-
-	return true, nil
+	return s.redis.SetNX(ctx, key, "1", time.Minute).Result()
 }

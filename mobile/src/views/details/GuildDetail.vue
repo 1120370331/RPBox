@@ -19,7 +19,7 @@ import {
   type GuildApplication,
   type GuildMember,
 } from '@/api/guild'
-import { resolveApiUrl } from '@/api/image'
+import { guildAvatarUrl, guildBannerUrl, resolveApiUrl } from '@/api/image'
 
 const route = useRoute()
 const router = useRouter()
@@ -43,8 +43,8 @@ const members = ref<GuildMember[]>([])
 const pendingApplication = ref<GuildApplication | null>(null)
 
 const guildId = computed(() => Number(route.params.id))
-const guildAvatar = computed(() => resolveApiUrl(guild.value?.avatar_url || guild.value?.avatar || ''))
-const guildBanner = computed(() => resolveApiUrl(guild.value?.banner_url || guild.value?.banner || ''))
+const guildAvatar = computed(() => guild.value ? guildAvatarUrl(guild.value) : '')
+const guildBanner = computed(() => guild.value ? guildBannerUrl(guild.value) : '')
 const canLeave = computed(() => myRole.value === 'admin' || myRole.value === 'member')
 const isAdmin = computed(() => myRole.value === 'owner' || myRole.value === 'admin')
 const isOwner = computed(() => myRole.value === 'owner')

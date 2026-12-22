@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"crypto/md5"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,7 +10,6 @@ import (
 	"image/png"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +19,11 @@ import (
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 )
+
+// Artwork rows are append-only. Replacing an image creates a new ID.
+func itemImageURL(c *gin.Context, img model.ItemImage) string {
+	return buildPublicURL(c, fmt.Sprintf("/api/v1/items/%d/images/%d?v=%d", img.ItemID, img.ID, img.ID))
+}
 
 func (s *Server) migrateLegacyItemImageDataIfNeeded(c *gin.Context, img *model.ItemImage) {
 	if img == nil {
@@ -120,7 +123,7 @@ func (s *Server) uploadItemImages(c *gin.Context) {
 
 		uploaded = append(uploaded, ImageResponse{
 			ID:        imgRecord.ID,
-			ImageURL:  buildPublicURL(c, "/api/v1/items/"+itemID+"/images/"+strconv.Itoa(int(imgRecord.ID))),
+			ImageURL:  itemImageURL(c, imgRecord),
 			SortOrder: imgRecord.SortOrder,
 		})
 	}
@@ -154,7 +157,7 @@ func (s *Server) listItemImages(c *gin.Context) {
 	for _, img := range images {
 		result = append(result, ImageResponse{
 			ID:        img.ID,
-			ImageURL:  buildPublicURL(c, "/api/v1/items/"+itemID+"/images/"+strconv.Itoa(int(img.ID))),
+			ImageURL:  itemImageURL(c, img),
 			SortOrder: img.SortOrder,
 		})
 	}
@@ -188,22 +191,11 @@ func (s *Server) getItemImage(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "图片读取失败"})
 		return
 	}
-	if contentType == "" {
-		contentType = http.DetectContentType(data)
+	cacheControl := publicImageCache
+	if c.Query("v") != "" {
+		cacheControl = immutableImageCache
 	}
-
-	etag := fmt.Sprintf(`"%x"`, md5.Sum(data))
-	if c.GetHeader("If-None-Match") == etag {
-		c.Header("Cache-Control", "public, max-age=86400")
-		c.Header("ETag", etag)
-		c.Status(http.StatusNotModified)
-		return
-	}
-
-	c.Header("Content-Type", contentType)
-	c.Header("Cache-Control", "public, max-age=86400")
-	c.Header("ETag", etag)
-	c.Data(http.StatusOK, contentType, data)
+	serveImageBytes(c, data, contentType, cacheControl)
 }
 
 // downloadItemImage 下载画作图片（带可选水印）
@@ -250,8 +242,7 @@ func (s *Server) downloadItemImage(c *gin.Context) {
 
 	filename := item.Name + "_" + imageID + ext
 	c.Header("Content-Disposition", "attachment; filename=\""+filename+"\"")
-	c.Header("Content-Type", contentType)
-	c.Data(http.StatusOK, contentType, data)
+	serveImageBytes(c, data, contentType, "private, max-age=300")
 }
 
 // deleteItemImage 删除画作图片

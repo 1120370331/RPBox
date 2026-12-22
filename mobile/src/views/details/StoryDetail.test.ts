@@ -199,7 +199,7 @@ describe('mobile story RPBox character-card bindings', () => {
 
     const portrait = boundEntry.querySelector<HTMLImageElement>('.character-card-link img')
     expect(portrait?.getAttribute('src')).toBe(
-      '/api/v1/images/character-card-portrait/42?w=96&q=82&v=portrait-v7',
+      '/api/v1/images/character-card-portrait/42?w=96&q=82&v=portrait-v7&cv=1',
     )
     const linkedName = boundEntry.querySelector<HTMLElement>('.character-card-name-link strong')
     expect(linkedName?.style.color).toBe('rgb(111, 140, 163)')

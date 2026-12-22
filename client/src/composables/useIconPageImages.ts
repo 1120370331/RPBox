@@ -30,7 +30,8 @@ export function useIconPageImages(current: Ref<string[]>, next: Ref<string[]>) {
       active.set(name, controller)
       // Separate CORS fetches from legacy <img> responses cached without Origin.
       // This fixed key is reused on every visit; it is not a per-request cache bust.
-      void fetch(`${trp3IconURL(name)}?picker=1`, { signal: controller.signal, cache: 'force-cache' })
+      const url = trp3IconURL(name)
+      void fetch(url + (url.includes('?') ? '&' : '?') + 'picker=1', { signal: controller.signal, cache: 'force-cache' })
         .then(async response => {
           if (!response.ok) throw new Error(`Icon request failed: ${response.status}`)
           const blob = await response.blob()

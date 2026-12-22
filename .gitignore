@@ -278,6 +278,7 @@ id_ed25519*
 server/storage/cache/
 server/storage/uploads/
 server/storage/backups/
+server/storage/private/
 server/storage/**/*.dump
 server/storage/addons/RPBox_Addon/manifest.json
 

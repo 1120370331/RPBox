@@ -8,7 +8,7 @@ import {
   listMyCharacterCards,
   type CharacterCardSummary,
 } from '@/api/characterCard'
-import { resolveApiUrl } from '@/api/image'
+import { portraitThumbnailUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 
 type CardState = 'published' | 'pending' | 'draft' | 'private' | 'rejected' | 'unsubmitted'
@@ -74,7 +74,7 @@ function cardTitle(card: CharacterCardSummary) {
 function portraitUrl(card: CharacterCardSummary) {
   const portraits = [...(card.portraits || [])].sort((left, right) => left.sort_order - right.sort_order)
   const cover = portraits.find(portrait => portrait.is_cover) || portraits[0]
-  return resolveApiUrl(cover?.image_url || card.portrait_image_url || '')
+  return portraitThumbnailUrl(cover?.image_url || card.portrait_image_url || '', 360)
 }
 
 function formatUpdatedAt(value: string) {

@@ -33,7 +33,5 @@ export async function listEmotePacks() {
 }
 
 export function resolveEmoteUrl(url: string) {
-  if (!url) return ''
-  if (url.startsWith('http://') || url.startsWith('https://')) return url
-  return resolveApiUrl(url.startsWith('/') ? url : `/${url}`)
+  return resolveApiUrl(url)
 }

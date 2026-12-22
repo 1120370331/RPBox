@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { invoke } from '@tauri-apps/api/core'
+import { useUserStore } from '@/stores/user'
+import { importChatHistory, loadChatHistory, loadChatProfiles, markChatArchived } from '@/services/chatHistory'
 import RButton from '@/components/RButton.vue'
 import RCheckbox from '@/components/RCheckbox.vue'
 import REmpty from '@/components/REmpty.vue'
@@ -46,7 +47,14 @@ const emit = defineEmits<{
 
 const loading = ref(false)
 const syncError = ref('')
-const accounts = ref<AccountChatLogs[]>([])
+const user = useUserStore()
+const accounts = shallowRef<AccountChatLogs[]>([])
+const showAll = ref(false)
+const localCount = ref(0)
+const preparing = ref(false)
+const pageSize = 5000
+let limit = pageSize
+let generation = 0
 const selectedRecords = ref<Set<string>>(new Set())
 const expandedDates = ref<Set<string>>(new Set())
 const expandedHours = ref<Set<string>>(new Set())
@@ -79,12 +87,7 @@ function readStoredSet<T>(key: string): Set<T> {
   }
 }
 
-const archivedRecordKeys = ref<Set<string>>(readStoredSet<string>(ARCHIVED_KEYS_STORAGE))
-const legacyArchivedTimestamps = readStoredSet<number>(LEGACY_ARCHIVED_STORAGE)
-
-function saveArchivedKeys() {
-  localStorage.setItem(ARCHIVED_KEYS_STORAGE, JSON.stringify([...archivedRecordKeys.value]))
-}
+const archivedRecordKeys = ref(new Set<string>())
 
 function fallbackRecordKey(accountID: string, record: ChatRecord, ordinal: number): string {
   const seed = [
@@ -104,8 +107,7 @@ function fallbackRecordKey(accountID: string, record: ChatRecord, ordinal: numbe
 }
 
 function normalizeAccounts(logs: AccountChatLogs[]): AccountChatLogs[] {
-  let migrated = false
-  const normalized = logs.map(account => ({
+  return logs.map(account => ({
     ...account,
     records: account.records.map((record, ordinal) => {
       const normalizedRecord: ChatRecord = {
@@ -114,19 +116,9 @@ function normalizeAccounts(logs: AccountChatLogs[]): AccountChatLogs[] {
         record_key: record.record_key || fallbackRecordKey(account.account_id, record, ordinal),
         identity_source: record.identity_source || (record.profile_snapshot ? 'snapshot' : 'game_id'),
       }
-      if (legacyArchivedTimestamps.has(normalizedRecord.timestamp)) {
-        archivedRecordKeys.value.add(normalizedRecord.record_key)
-        migrated = true
-      }
       return normalizedRecord
     }),
   }))
-  if (migrated) {
-    saveArchivedKeys()
-    legacyArchivedTimestamps.clear()
-    localStorage.removeItem(LEGACY_ARCHIVED_STORAGE)
-  }
-  return normalized
 }
 
 const allRecords = computed(() => accounts.value.flatMap(account => account.records))
@@ -137,14 +129,14 @@ function isStoryArchiveRecord(record: ChatRecord): boolean {
 
 const unarchivedRecords = computed(() => allRecords.value
   .filter(isStoryArchiveRecord)
-  .filter(record => !archivedRecordKeys.value.has(record.record_key)))
+  .filter(record => showAll.value || !archivedRecordKeys.value.has(record.record_key)))
 
 const availableAccounts = computed(() => accounts.value
   .map(account => ({
     id: account.account_id,
     count: account.records.filter(record => (
       isStoryArchiveRecord(record)
-      && !archivedRecordKeys.value.has(record.record_key)
+      && (showAll.value || !archivedRecordKeys.value.has(record.record_key))
     )).length,
   }))
   .filter(account => account.count > 0)
@@ -165,7 +157,9 @@ function clearSelection() {
   selectionAnchor.value = ''
 }
 
-function removeArchivedRecords(recordKeys: string[]) {
+async function removeArchivedRecords(recordKeys: string[]) {
+  const ownerId = user.user?.id
+  if (!ownerId) return
   for (const key of recordKeys) {
     archivedRecordKeys.value.add(key)
     selectedRecords.value.delete(key)
@@ -173,7 +167,12 @@ function removeArchivedRecords(recordKeys: string[]) {
   archivedRecordKeys.value = new Set(archivedRecordKeys.value)
   selectedRecords.value = new Set(selectedRecords.value)
   reconcileExpandedRecordWindow()
-  saveArchivedKeys()
+  try {
+    await markChatArchived(ownerId, recordKeys)
+  } catch {
+    // Cloud submission already succeeded. Do not prompt for another upload.
+    if (ownerId === user.user?.id) syncError.value = t('archives.staging.markFailed')
+  }
 }
 
 function cleanWowText(text: string): string {
@@ -647,8 +646,21 @@ function invertMatchSelection() {
   selectionAnchor.value = ''
 }
 
-function archiveSelected() {
-  emit('archive', getSelectedRecords())
+async function archiveSelected() {
+  const ownerId = user.user?.id
+  const records = getSelectedRecords()
+  if (!ownerId || preparing.value || !records.length) return
+  preparing.value = true
+  try {
+    const profiles = await loadChatProfiles(ownerId, records.map(r => r.record_key))
+    if (ownerId === user.user?.id) {
+      emit('archive', records.map(r => ({ ...r, raw_profile: profiles[r.record_key] ?? r.raw_profile })))
+    }
+  } catch {
+    syncError.value = t('archives.staging.readFailed')
+  } finally {
+    preparing.value = false
+  }
 }
 
 function clearFilters() {
@@ -664,22 +676,65 @@ function clearFilters() {
   listenerProfileSearch.value = ''
 }
 
-async function syncFromPlugin() {
-  const wowPath = localStorage.getItem('wow_path') || ''
-  if (!wowPath) return
+async function refreshHistory(scan: boolean, force = false) {
+  const ownerId = user.user?.id
+  if (!ownerId || loading.value) return
+  const current = ++generation
+  const wowPath = localStorage.getItem('wow_path')
   loading.value = true
   syncError.value = ''
   try {
-    const logs = await invoke<AccountChatLogs[]>('scan_chat_logs', { wowPath })
-    accounts.value = normalizeAccounts(logs)
-    clearSelection()
-    expandFirstMatch()
+    if (scan && wowPath) {
+      try {
+        await importChatHistory(ownerId, wowPath, force)
+      } catch (error) {
+        if (current === generation) syncError.value = t('archives.staging.importFailed', { error: String(error) })
+      }
+    }
+    const saved = await loadChatHistory(ownerId, limit)
+    if (current !== generation) return
+    const logs = normalizeAccounts(saved.accounts)
+    const hidden = new Set(saved.archived_keys)
+    // Only the first account using this installation inherits old, unscoped markers.
+    const legacy = readStoredSet<string>(ARCHIVED_KEYS_STORAGE)
+    const timestamps = readStoredSet<number>(LEGACY_ARCHIVED_STORAGE)
+    if (legacy.size || timestamps.size) {
+      for (const account of logs) {
+        for (const r of account.records) {
+          if (timestamps.has(r.timestamp)) legacy.add(r.record_key)
+        }
+      }
+      for (const key of legacy) hidden.add(key)
+      if (saved.total && saved.total <= limit) {
+        await markChatArchived(ownerId, [...legacy])
+        if (current !== generation) return
+        localStorage.removeItem(ARCHIVED_KEYS_STORAGE)
+        localStorage.removeItem(LEGACY_ARCHIVED_STORAGE)
+      }
+    }
+    archivedRecordKeys.value = hidden
+    accounts.value = logs
+    localCount.value = saved.total
+    if (!selectedRecords.value.size) expandFirstMatch()
   } catch (error) {
-    syncError.value = error instanceof Error ? error.message : String(error)
-    console.error('同步失败:', error)
+    if (current === generation) syncError.value = t('archives.staging.readFailed') + ' ' + String(error)
   } finally {
-    loading.value = false
+    if (current === generation) loading.value = false
   }
+}
+
+function syncFromPlugin() {
+  return refreshHistory(true, true)
+}
+
+function loadEarlier() {
+  if (loading.value) return
+  limit += pageSize
+  void refreshHistory(false)
+}
+
+function onBackgroundImport(event: Event) {
+  if ((event as CustomEvent).detail === user.user?.id) void refreshHistory(false)
 }
 
 function toggleRecord(recordKey: string, extendRange = false) {
@@ -733,6 +788,7 @@ function toggleRecords(records: ChatRecord[]) {
 }
 
 const filterSignature = computed(() => JSON.stringify({
+  showAll: showAll.value,
   search: filterSearch.value.trim(),
   start: filterStartDate.value,
   end: filterEndDate.value,
@@ -862,8 +918,23 @@ function isLegacyIdentity(record: ChatRecord): boolean {
     && record.identity_source !== 'snapshot'
 }
 
-onMounted(() => {
-  if (localStorage.getItem('wow_path')) syncFromPlugin()
+watch(() => user.user?.id, () => {
+  generation++
+  loading.value = false
+  accounts.value = []
+  localCount.value = 0
+  archivedRecordKeys.value = new Set()
+  clearSelection()
+  clearFilters()
+  showAll.value = false
+  limit = pageSize
+  void refreshHistory(true)
+}, { immediate: true })
+
+onMounted(() => window.addEventListener('rpbox-chat-imported', onBackgroundImport))
+onBeforeUnmount(() => {
+  generation++
+  window.removeEventListener('rpbox-chat-imported', onBackgroundImport)
 })
 
 defineExpose({
@@ -1101,9 +1172,16 @@ defineExpose({
     <section class="ledger">
       <header class="ledger-header">
         <div>
-          <span class="eyebrow">RPBOX · TRP3</span>
-          <h2>{{ t('archives.staging.timelineTitle') }}</h2>
+          <h2>{{ t('archives.staging.localCount', { count: localCount }) }}</h2>
+          <small>{{ t('archives.staging.localHint') }}</small>
         </div>
+        <button v-if="allRecords.length < localCount" type="button" class="clear-button" :disabled="loading" @click="loadEarlier">
+          {{ t('archives.staging.earlier', { count: allRecords.length }) }}
+        </button>
+        <label class="local-scope">
+          <input type="checkbox" v-model="showAll" />
+          {{ t('archives.staging.includeArchived') }}
+        </label>
         <RButton :loading="loading" @click="syncFromPlugin">
           <i class="ri-refresh-line" aria-hidden="true"></i>
           {{ t('archives.staging.sync') }}
@@ -1152,7 +1230,7 @@ defineExpose({
         v-if="!loading && totalRecords === 0"
         :description="unarchivedRecordCount > 0
           ? t('archives.staging.noMatches')
-          : t('archives.staging.emptyHint')"
+          : localCount > 0 ? t('archives.staging.allHidden') : t('archives.staging.emptyHint')"
       >
         <button
           v-if="unarchivedRecordCount > 0"
@@ -1161,6 +1239,9 @@ defineExpose({
           @click="clearFilters"
         >
           {{ t('archives.filter.clearFilter') }}
+        </button>
+        <button v-else-if="localCount > 0" type="button" class="clear-button" @click="showAll = true">
+          {{ t('archives.staging.includeArchived') }}
         </button>
         <router-link v-else class="tutorial-link" :to="{ name: 'guide' }">
           <i class="ri-book-open-line" aria-hidden="true"></i>
@@ -1336,7 +1417,7 @@ defineExpose({
         <button type="button" class="clear-button" @click="clearSelection">
           {{ t('archives.staging.clearSelection') }}
         </button>
-        <RButton type="primary" @click="archiveSelected">
+        <RButton type="primary" :loading="preparing" @click="archiveSelected">
           {{ t('archives.staging.archiveSelected') }}
         </RButton>
       </div>
@@ -1704,8 +1785,22 @@ defineExpose({
 }
 
 .ledger-header {
+  flex-wrap: wrap;
   padding: 16px 20px;
   border-bottom: 1px solid color-mix(in srgb, var(--archive-copper) 20%, var(--color-border));
+}
+
+.ledger-header small, .local-scope {
+  color: var(--archive-muted);
+  font-size: 12px;
+}
+
+.local-scope {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  margin-left: auto;
 }
 
 .ledger-tools {

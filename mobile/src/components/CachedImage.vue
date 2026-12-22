@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
-import { fetchImageObjectUrlWithAuth, getCachedImageObjectUrl, warmImageCache } from '@/utils/imageCache'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { fetchImageObjectUrlWithAuth, getCachedImageObjectUrl } from '@/utils/imageCache'
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +21,19 @@ const props = withDefaults(
   },
 )
 
+const host = ref<HTMLElement>()
+const visible = ref(typeof IntersectionObserver === 'undefined')
+let observer: IntersectionObserver | undefined
+onMounted(() => {
+  if (visible.value || !host.value) return
+  observer = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return
+    visible.value = true
+    observer?.disconnect()
+  }, { rootMargin: '240px' })
+  observer.observe(host.value)
+})
+
 const resolvedSrc = ref('')
 const loaded = ref(false)
 const failed = ref(false)
@@ -39,40 +52,30 @@ async function resolveSource() {
   loaded.value = false
   failed.value = false
   revokeObjectUrl()
+  resolvedSrc.value = ''
   const source = String(props.src || '')
-  if (!source) {
-    resolvedSrc.value = ''
-    return
-  }
-
-  if (!props.useCache) {
+  if (!source || (!visible.value && props.loading === 'lazy')) return
+  if (!props.useCache && !props.authFetch) {
     resolvedSrc.value = source
     return
   }
 
-  if (props.authFetch) {
-    const fetched = await fetchImageObjectUrlWithAuth(source)
-    if (token !== resolveToken) return
-    if (fetched) {
-      objectUrl = fetched
-      resolvedSrc.value = fetched
+  try {
+    const fetched = props.authFetch
+      ? await fetchImageObjectUrlWithAuth(source)
+      : await getCachedImageObjectUrl(source)
+    if (token !== resolveToken) {
+      if (fetched) URL.revokeObjectURL(fetched)
       return
     }
-    resolvedSrc.value = source
-    return
+    objectUrl = fetched
+    resolvedSrc.value = fetched || source
+  } catch (error) {
+    if (token !== resolveToken) return
+    // A cross-origin server may permit <img> but not a CORS fetch.
+    if (!props.authFetch && error instanceof TypeError) resolvedSrc.value = source
+    else failed.value = true
   }
-
-  // First paint with original URL, then try cache in background.
-  resolvedSrc.value = source
-
-  const cached = await getCachedImageObjectUrl(source)
-  if (token !== resolveToken) return
-  if (cached && cached !== resolvedSrc.value) {
-    objectUrl = cached
-    resolvedSrc.value = cached
-  }
-
-  void warmImageCache(source)
 }
 
 function handleLoad() {
@@ -84,7 +87,7 @@ function handleError() {
 }
 
 watch(
-  () => [props.src, props.useCache, props.authFetch],
+  () => [props.src, props.useCache, props.authFetch, props.loading, visible.value],
   () => {
     resolveSource()
   },
@@ -92,12 +95,14 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  resolveToken++
+  observer?.disconnect()
   revokeObjectUrl()
 })
 </script>
 
 <template>
-  <div class="cached-image" :class="{ loaded, failed }">
+  <div ref="host" class="cached-image" :class="{ loaded, failed }">
     <div v-if="!loaded && !failed" class="image-skeleton" />
     <img
       v-if="resolvedSrc"

@@ -1,4 +1,7 @@
+import { zh as autoUpdate } from '@shared/components/itemUpdateMessages'
+
 export default {
+  autoUpdate,
   title: '道具市场',
   createItem: '发布',
   editItem: '编辑',

@@ -10,7 +10,6 @@ import (
 	"github.com/rpbox/server/internal/database"
 	"github.com/rpbox/server/internal/model"
 	"github.com/rpbox/server/pkg/auth"
-	"github.com/rpbox/server/pkg/email"
 	"github.com/rpbox/server/pkg/validator"
 )
 
@@ -33,10 +32,6 @@ type SwitchLoginRequest struct {
 	SwitchToken string `json:"switch_token" binding:"required"`
 }
 
-type SendCodeRequest struct {
-	Email string `json:"email" binding:"required,email"`
-}
-
 type ResetPasswordRequest struct {
 	Email            string `json:"email" binding:"required,email"`
 	VerificationCode string `json:"verification_code" binding:"required,len=6"`
@@ -44,68 +39,6 @@ type ResetPasswordRequest struct {
 }
 
 const accountSwitchTokenDays = 60
-
-// sendVerificationCode 发送邮箱验证码
-func (s *Server) sendVerificationCode(c *gin.Context) {
-	var req SendCodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": validator.TranslateError(err)})
-		return
-	}
-
-	// 验证邮箱格式
-	if !email.ValidateEmail(req.Email) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
-		return
-	}
-
-	// 检查邮箱是否已被其他用户注册（且已验证）
-	var existing model.User
-	if err := database.DB.Where("email = ?", req.Email).First(&existing).Error; err == nil {
-		// 如果邮箱已存在且已验证，不允许再注册
-		if existing.EmailVerified {
-			c.JSON(http.StatusConflict, gin.H{"error": "该邮箱已被注册"})
-			return
-		}
-		// 如果邮箱存在但未验证，允许发送验证码（用于验证现有邮箱）
-	}
-
-	ctx := context.Background()
-
-	// 检查发送频率限制
-	canSend, err := s.verificationService.CheckRateLimit(ctx, req.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "检查发送频率失败"})
-		return
-	}
-	if !canSend {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "请等待1分钟后再试"})
-		return
-	}
-
-	// 生成验证码
-	code, err := s.verificationService.GenerateCode()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成验证码失败"})
-		return
-	}
-
-	// 保存验证码到Redis
-	if err := s.verificationService.SaveCode(ctx, req.Email, code); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存验证码失败"})
-		return
-	}
-
-	// 发送邮件
-	if err := s.emailClient.SendVerificationCode(req.Email, code); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "发送邮件失败"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "验证码已发送到您的邮箱",
-	})
-}
 
 func (s *Server) register(c *gin.Context) {
 	var req RegisterRequest
@@ -349,64 +282,6 @@ func (s *Server) buildAuthPayload(user model.User) (gin.H, error) {
 			"next_username_change_cost": activity.NextUsernameChangeCost,
 		},
 	}, nil
-}
-
-// forgotPassword 发送重置密码验证码
-func (s *Server) forgotPassword(c *gin.Context) {
-	var req SendCodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": validator.TranslateError(err)})
-		return
-	}
-
-	// 验证邮箱格式
-	if !email.ValidateEmail(req.Email) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "邮箱格式不正确"})
-		return
-	}
-
-	// 检查邮箱是否已注册
-	var user model.User
-	if err := database.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "该邮箱未注册"})
-		return
-	}
-
-	ctx := context.Background()
-
-	// 检查发送频率限制
-	canSend, err := s.verificationService.CheckRateLimit(ctx, req.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "检查发送频率失败"})
-		return
-	}
-	if !canSend {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "请等待1分钟后再试"})
-		return
-	}
-
-	// 生成验证码
-	code, err := s.verificationService.GenerateCode()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成验证码失败"})
-		return
-	}
-
-	// 保存验证码到Redis
-	if err := s.verificationService.SaveCode(ctx, req.Email, code); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存验证码失败"})
-		return
-	}
-
-	// 发送邮件
-	if err := s.emailClient.SendVerificationCode(req.Email, code); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "发送邮件失败"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "重置密码验证码已发送到您的邮箱",
-	})
 }
 
 // resetPassword 使用验证码重置密码

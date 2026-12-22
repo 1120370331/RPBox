@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import EmailCodeDialog from '@shared/components/EmailCodeDialog.vue'
 import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { register, sendVerificationCode } from '@shared/api/auth'
+import { register, emailVerification } from '@shared/api/auth'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -13,6 +14,7 @@ const confirmPassword = ref('')
 const verificationCode = ref('')
 const error = ref('')
 const loading = ref(false)
+const emailDialog = ref<InstanceType<typeof EmailCodeDialog> | null>(null)
 const sendingCode = ref(false)
 const codeSent = ref(false)
 const countdown = ref(0)
@@ -33,6 +35,7 @@ onUnmounted(() => {
 })
 
 async function handleSendCode() {
+  if (sendingCode.value || countdown.value > 0) return
   if (!email.value || !email.value.includes('@')) {
     error.value = t('auth.register.invalidEmail')
     return
@@ -40,7 +43,7 @@ async function handleSendCode() {
   sendingCode.value = true
   error.value = ''
   try {
-    await sendVerificationCode(email.value)
+    if (!await emailDialog.value?.send(email.value)) return
     codeSent.value = true
     countdown.value = 60
     countdownTimer = setInterval(() => {
@@ -88,6 +91,7 @@ async function handleRegister() {
 </script>
 
 <template>
+  <EmailCodeDialog ref="emailDialog" :api="emailVerification" purpose="verify" />
   <div class="register-page">
     <div class="register-card">
       <div class="register-header">
@@ -100,7 +104,7 @@ async function handleRegister() {
           <input v-model="username" class="input" :placeholder="$t('auth.register.usernamePlaceholder')" autocomplete="username" required />
         </div>
         <div class="form-group">
-          <input v-model="email" type="email" class="input" :placeholder="$t('auth.register.emailPlaceholder')" autocomplete="email" required />
+          <input v-model="email" :disabled="sendingCode" type="email" class="input" :placeholder="$t('auth.register.emailPlaceholder')" autocomplete="email" required />
         </div>
         <div class="form-group verification-group">
           <input v-model="verificationCode" class="input verification-input" :placeholder="$t('auth.register.codePlaceholder')" maxlength="6" required />

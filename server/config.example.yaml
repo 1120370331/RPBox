@@ -39,6 +39,16 @@ rate_limit:
     rps: 30
     burst: 60
 
+# Per RPBox instance. Applies to HTTP responses, independent of OSS database backups.
+traffic_guard:
+  enabled: true
+  ip_ten_minute_mib: 512
+  ip_day_mib: 1536
+  ban_minutes: 30
+  rate_rejections: 60 # existing limiter rejections in one minute, not normal requests
+  burst_mib: 2048 # shared reserve for downloads and large GET responses
+  refill_mib_per_day: 6144 # replenished continuously
+
 database:
   host: "localhost"
   port: "5432"
@@ -48,12 +58,13 @@ database:
 
 backup:
   enabled: false
-  interval_minutes: 60
-  retention_days: 30
+  incremental: true
+  interval_minutes: 1440
+  retention_days: 7
   local_dir: "storage/backups"
   environment: "dev"
   pg_dump_path: "pg_dump"
-  run_on_start: true
+  run_on_start: false
   timeout_minutes: 60
   oss:
     enabled: false
@@ -112,6 +123,18 @@ redis:
   port: "6379"
   password: ""
   db: 0
+
+# Keep CAPTCHA off until desktop and mobile clients support the challenge.
+# SMTP attempt limits use rolling windows, shared by both send-code endpoints.
+mail_guard:
+  captcha_required: false
+  limits_enabled: false
+  email_hourly: 3
+  email_daily: 6
+  ip_hourly: 15
+  global_hourly: 30
+  global_daily: 120
+  reset_reserve_percent: 20
 
 smtp:
   host: "smtp.126.com"

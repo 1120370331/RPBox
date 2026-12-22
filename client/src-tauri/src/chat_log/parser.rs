@@ -359,7 +359,7 @@ pub fn scan_chat_logs(wow_path: &str) -> Result<Vec<AccountChatLogs>, String> {
 }
 
 /// 解析单个账号的聊天记录
-fn parse_account_chat_logs(
+pub(super) fn parse_account_chat_logs(
     account_path: &PathBuf,
     account_id: &str,
 ) -> Result<AccountChatLogs, String> {

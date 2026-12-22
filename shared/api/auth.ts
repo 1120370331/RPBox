@@ -1,4 +1,5 @@
 import { request } from './request'
+import { createEmailVerification } from './emailVerification'
 
 export interface LoginResponse {
   token: string
@@ -82,19 +83,8 @@ export function register(
   })
 }
 
-export function sendVerificationCode(email: string) {
-  return request<{ message: string }>('/auth/send-code', {
-    method: 'POST',
-    body: JSON.stringify({ email }),
-  })
-}
-
-export function forgotPassword(email: string) {
-  return request<{ message: string }>('/auth/forgot-password', {
-    method: 'POST',
-    body: JSON.stringify({ email }),
-  })
-}
+export const emailVerification = createEmailVerification(request)
+export const { sendVerificationCode, forgotPassword } = emailVerification
 
 export function resetPassword(email: string, verificationCode: string, newPassword: string) {
   return request<{ message: string }>('/auth/reset-password', {

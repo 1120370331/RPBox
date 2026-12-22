@@ -499,6 +499,7 @@ type ItemDownload struct {
 
 // ItemPendingEdit 道具待审核编辑
 type ItemPendingEdit struct {
+	AutoUpdateBaseHash string     `gorm:"size:64" json:"-"`
 	ID                 uint       `gorm:"primarykey" json:"id"`
 	ItemID             uint       `gorm:"uniqueIndex;not null" json:"item_id"` // 每个道具只能有一个待审核编辑
 	AuthorID           uint       `gorm:"index;not null" json:"author_id"`

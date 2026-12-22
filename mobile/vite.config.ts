@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
         allow: [resolve(__dirname, '..')],
       },
       proxy: {
+        '/uploads': { target: proxyTarget, changeOrigin: true },
+        '/emotes': { target: proxyTarget, changeOrigin: true },
         '/api': {
           target: proxyTarget,
           changeOrigin: true,

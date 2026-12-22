@@ -1,6 +1,6 @@
 // API
 export { request, setUnauthorizedHandler } from './api/request'
-export { login, register, sendVerificationCode, forgotPassword, resetPassword } from './api/auth'
+export { login, register, emailVerification, sendVerificationCode, forgotPassword, resetPassword } from './api/auth'
 export type { LoginResponse } from './api/auth'
 
 // Stores

@@ -1,5 +1,5 @@
 import { request } from '@shared/api/request'
-import { normalizeApiOrigin } from './image'
+import type { ItemUpdateOptions, ItemUpdatePreview } from '@shared/api/itemUpdate'
 
 export interface Item {
   id: number
@@ -51,6 +51,7 @@ export interface ListItemsParams {
 }
 
 export interface CreateItemRequest {
+  auto_update?: ItemUpdateOptions
   name: string
   type: 'item' | 'document' | 'campaign' | 'game' | 'artwork'
   icon?: string
@@ -67,6 +68,7 @@ export interface CreateItemRequest {
 }
 
 export interface UpdateItemRequest {
+  auto_update?: ItemUpdateOptions
   name?: string
   description?: string
   detail_content?: string
@@ -113,13 +115,15 @@ export interface ItemComment {
 }
 
 export interface ItemDetailResponse {
+  auto_update_enabled?: boolean
+  auto_update_proposal_id?: number
   item: Item
   author: ItemAuthor
   liked: boolean
   favorited: boolean
   tags?: Array<{ id: number; name: string; color?: string }>
   images?: Array<{ id: number; image_url: string; sort_order: number }>
-  pending_edit?: Record<string, unknown>
+  pending_edit?: Partial<Item>
 }
 
 export interface ItemImage {
@@ -142,6 +146,14 @@ export function createItem(data: CreateItemRequest) {
 
 export function updateItem(id: number, data: UpdateItemRequest) {
   return request.put<Item>(`/items/${id}`, data)
+}
+
+export function previewItemUpdate(id: number) {
+  return request.get<ItemUpdatePreview>(`/item-updates/${id}`)
+}
+
+export function submitItemUpdate(id: number) {
+  return request.post<{ submitted: true }>(`/item-updates/${id}/submit`, { confirmed: true })
 }
 
 export function deleteItem(id: number) {
@@ -198,16 +210,4 @@ export function deleteItemImage(itemId: number, imageId: number) {
   return request.delete<void>(`/items/${itemId}/images/${imageId}`)
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
-const API_ORIGIN = normalizeApiOrigin(API_BASE)
-
-export function resolveItemImageUrl(url: string): string {
-  if (!url) return ''
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url
-  }
-  if (url.startsWith('/')) {
-    return API_ORIGIN ? `${API_ORIGIN}${url}` : url
-  }
-  return API_ORIGIN ? `${API_ORIGIN}/${url}` : url
-}
+export { resolveApiUrl as resolveItemImageUrl } from './image'

@@ -20,8 +20,12 @@ func CreateNotification(notification *model.Notification) error {
 	if err := database.DB.Create(notification).Error; err != nil {
 		return err
 	}
+	PushNotification(notification)
+	return nil
+}
 
-	// 如果 Hub 已设置，推送 WebSocket 消息
+// PushNotification broadcasts a notification after its database transaction commits.
+func PushNotification(notification *model.Notification) {
 	if notificationHub != nil {
 		payload := map[string]interface{}{
 			"id":          notification.ID,
@@ -54,7 +58,6 @@ func CreateNotification(notification *model.Notification) error {
 		})
 	}
 
-	return nil
 }
 
 // GetNotifications 获取用户通知列表（支持分页和类型过滤）

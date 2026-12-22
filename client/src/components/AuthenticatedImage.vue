@@ -1,21 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fetchImageBlob } from '@/utils/imageCache'
 
 const { t } = useI18n()
-
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8080/api/v1'
-
-function canAttachAuthorization(rawSource: string) {
-  if (!/^[a-z][a-z\d+.-]*:/i.test(rawSource) && !rawSource.startsWith('//')) return true
-  try {
-    const target = new URL(rawSource, window.location.href)
-    const apiOrigin = new URL(API_BASE, window.location.href).origin
-    return target.origin === window.location.origin || target.origin === apiOrigin
-  } catch {
-    return false
-  }
-}
 
 const props = withDefaults(defineProps<{
   src?: string
@@ -68,14 +56,7 @@ async function loadSource() {
   const controller = new AbortController()
   abortController = controller
   try {
-    const authToken = localStorage.getItem('token')
-    const authorizationAllowed = canAttachAuthorization(normalizedSource.value)
-    const response = await fetch(normalizedSource.value, {
-      headers: authToken && authorizationAllowed ? { Authorization: `Bearer ${authToken}` } : undefined,
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error(`image request failed: ${response.status}`)
-    const blob = await response.blob()
+    const blob = await fetchImageBlob(normalizedSource.value, controller.signal)
     if (controller.signal.aborted || version !== requestVersion) return
     objectUrl.value = URL.createObjectURL(blob)
   } catch (error: unknown) {

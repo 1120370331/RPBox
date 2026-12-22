@@ -48,10 +48,6 @@ vi.mock('@/api/characterCard', () => ({
   uploadCharacterCardPortrait: mocks.uploadPortrait,
 }))
 
-vi.mock('@/api/image', () => ({
-  resolveApiUrl: (value?: string | null) => value || '',
-}))
-
 vi.mock('@/utils/nativeImagePicker', () => ({
   canUseNativeImagePicker: () => false,
   pickSingleNativeImageFile: vi.fn(),

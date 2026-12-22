@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { listItems, type Item, type ListItemsParams } from '@/api/item'
-import { resolveApiUrl } from '@/api/image'
+import { itemPreviewUrl, resolveApiUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 import MobilePagination from '@/components/MobilePagination.vue'
 import { getCachedListState, restoreScrollTop, useListStateCache } from '@/utils/listState'
@@ -210,7 +210,7 @@ onUnmounted(() => {
           <div class="item-preview">
             <CachedImage
               v-if="item.preview_image_url"
-              :src="resolveApiUrl(item.preview_image_url)"
+              :src="itemPreviewUrl(item)"
               alt="" loading="lazy"
             />
             <div v-else class="preview-placeholder">
@@ -224,7 +224,7 @@ onUnmounted(() => {
               <img
                 v-if="item.author_avatar"
                 :src="resolveApiUrl(item.author_avatar)"
-                class="author-avatar" alt=""
+                class="author-avatar" alt="" loading="lazy"
               />
               <i v-else class="ri-user-3-fill avatar-icon" />
               <span

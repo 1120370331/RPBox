@@ -20,7 +20,7 @@ func (s *Server) searchUsers(c *gin.Context) {
 	}
 
 	query := database.DB.Model(&model.User{}).
-		Select("id", "username", "avatar", "avatar_review_status", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience").
+		Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "updated_at", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience").
 		Where("account_deleted_at IS NULL")
 	blockedIDs, err := getBlockedUserIDs(userID)
 	if err != nil {

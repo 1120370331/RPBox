@@ -32,7 +32,13 @@ func userAvatarURL(apiHost string, user model.User) string {
 	if user.AvatarReviewStatus != "approved" {
 		return ""
 	}
-	return buildAPIURL(apiHost, fmt.Sprintf("/api/v1/images/user-avatar/%d?w=80&q=80&v=%d", user.ID, user.UpdatedAt.Unix()))
+	// Activity and profile edits also touch updated_at. An approved avatar
+	// remains the same until the next successful review.
+	version := user.UpdatedAt.UnixMicro()
+	if user.AvatarReviewedAt != nil {
+		version = user.AvatarReviewedAt.UnixMicro()
+	}
+	return buildAPIURL(apiHost, fmt.Sprintf("/api/v1/images/user-avatar/%d?w=80&q=80&v=%d", user.ID, version))
 }
 
 func guildBannerURL(guild model.Guild) string {
@@ -58,17 +64,17 @@ func guildAvatarURL(guild model.Guild) string {
 }
 
 func guildBannerURLFromMeta(guildID uint, updatedAt time.Time, bannerUpdatedAt *time.Time) string {
-	version := updatedAt.Unix()
+	version := updatedAt.UnixMicro()
 	if bannerUpdatedAt != nil {
-		version = bannerUpdatedAt.Unix()
+		version = bannerUpdatedAt.UnixMicro()
 	}
 	return fmt.Sprintf("/api/v1/images/guild-banner/%d?w=600&q=80&v=%d", guildID, version)
 }
 
 func guildAvatarURLFromMeta(guildID uint, updatedAt time.Time, avatarUpdatedAt *time.Time) string {
-	version := updatedAt.Unix()
+	version := updatedAt.UnixMicro()
 	if avatarUpdatedAt != nil {
-		version = avatarUpdatedAt.Unix()
+		version = avatarUpdatedAt.UnixMicro()
 	}
 	return fmt.Sprintf("/api/v1/images/guild-avatar/%d?w=200&q=80&v=%d", guildID, version)
 }
@@ -81,9 +87,9 @@ func postCoverURL(post model.Post) string {
 }
 
 func postCoverURLFromMeta(postID uint, updatedAt time.Time, coverUpdatedAt *time.Time) string {
-	version := updatedAt.Unix()
+	version := updatedAt.UnixMicro()
 	if coverUpdatedAt != nil {
-		version = coverUpdatedAt.Unix()
+		version = coverUpdatedAt.UnixMicro()
 	}
 	return fmt.Sprintf("/api/v1/images/post-cover/%d?w=600&q=80&v=%d", postID, version)
 }

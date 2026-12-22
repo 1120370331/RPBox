@@ -23,19 +23,24 @@ import (
 type Server struct {
 	cfg                  *config.Config
 	router               *gin.Engine
+	trafficGuard         *middleware.TrafficGuard
 	wsHub                *ws.Hub
-	emailClient          *email.SMTPClient
+	emailClient          verificationMailer
 	verificationService  *service.VerificationService
 	cache                cache.Cache
 	ossBucket            *oss.Bucket
 	ossInitOnce          sync.Once
 	ossInitErr           error
+	ossImages            ossImageCache
 	trp3LatestMu         sync.Mutex
 	trp3LatestCache      *TRP3LatestResponse
 	trp3LatestCacheUntil time.Time
 	trp3CacheLocksMu     sync.Mutex
 	trp3CacheLocks       map[string]*sync.Mutex
 	trp3MirrorManifestMu sync.Mutex
+	itemBuildMu          sync.Mutex
+	lastItemTarget       itemUpdateTarget
+	itemUpdateWake       chan uint
 }
 
 const (
@@ -50,8 +55,13 @@ const (
 func NewServer(cfg *config.Config) *Server {
 	gin.SetMode(cfg.Server.Mode)
 	router := gin.New()
-	router.Use(gin.LoggerWithFormatter(safeGinLogFormatter), gin.Recovery())
 	configureTrustedProxies(router, cfg.Server.TrustedProxies)
+	var guard *middleware.TrafficGuard
+	if cfg.TrafficGuard.Enabled {
+		guard = middleware.NewTrafficGuard(cfg.TrafficGuard, cfg.Storage.Path)
+		router.Use(guard.Handler())
+	}
+	router.Use(gin.LoggerWithFormatter(safeGinLogFormatter), gin.Recovery())
 	if cfg.Server.Mode == gin.ReleaseMode {
 		router.Use(middleware.HTTPSRedirect(cfg))
 	}
@@ -102,13 +112,20 @@ func NewServer(cfg *config.Config) *Server {
 
 	// 初始化验证码服务
 	verificationService := service.NewVerificationService(redisClient)
+	if policy := cfg.MailGuard; policy.LimitsEnabled || policy.CaptchaRequired {
+		log.Printf("[MailGuard] limits=%t captcha=%t email=%d/h,%d/day ip=%d/h global=%d/h,%d/day reset_reserve=%d%%",
+			policy.LimitsEnabled, policy.CaptchaRequired, policy.EmailHourly, policy.EmailDaily,
+			policy.IPHourly, policy.GlobalHourly, policy.GlobalDaily, policy.ResetReservePercent)
+	}
 
 	s := &Server{
 		cfg:                 cfg,
 		router:              router,
+		trafficGuard:        guard,
 		wsHub:               hub,
 		emailClient:         emailClient,
 		verificationService: verificationService,
+		itemUpdateWake:      make(chan uint, 32),
 		cache:               cacheClient,
 	}
 
@@ -189,6 +206,9 @@ func configureTrustedProxies(router *gin.Engine, trustedProxies []string) {
 }
 
 func (s *Server) Run() error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.runItemUpdates(ctx)
 	return s.router.Run(":" + s.cfg.Server.Port)
 }
 

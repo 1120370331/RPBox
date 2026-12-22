@@ -668,7 +668,7 @@ async function handleCreateStory() {
     if (pendingRecords.value.length > 0 && removeFromStagingAfterArchive.value) {
       archiveStage.value = 'finalizing'
       const archivedRecordKeys = pendingRecords.value.map(record => record.record_key)
-      stagingPoolRef.value?.removeArchivedRecords?.(archivedRecordKeys)
+      await stagingPoolRef.value?.removeArchivedRecords?.(archivedRecordKeys)
     }
 
     recentArchiveStoryId.value = storyId
@@ -733,7 +733,6 @@ function handleViewStory(id: number) {
       </div>
     </div>
 
-    <template v-else>
     <!-- 插件状态提示 -->
     <div v-if="wowPath" class="addon-notice anim-item" style="--delay: 0.5">
       <!-- 未安装状态 -->
@@ -762,7 +761,7 @@ function handleViewStory(id: number) {
     </div>
 
     <!-- 使用提示（可永久关闭） -->
-    <div v-if="showUsageTips" class="usage-tips-banner anim-item" style="--delay: 0.6">
+    <div v-if="wowPath && showUsageTips" class="usage-tips-banner anim-item" style="--delay: 0.6">
       <div class="tips-icon">
         <i class="ri-lightbulb-flash-line"></i>
       </div>
@@ -801,7 +800,6 @@ function handleViewStory(id: number) {
         <StoryList ref="storyListRef" :initialFilter="storyFilter" @create="openCreateStoryModal" @view="handleViewStory" />
       </RTabPane>
     </RTabs>
-    </template>
 
     <!-- 创建/追加剧情对话框 -->
     <RModal

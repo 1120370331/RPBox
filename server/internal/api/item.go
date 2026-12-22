@@ -12,22 +12,23 @@ import (
 	"github.com/rpbox/server/internal/database"
 	"github.com/rpbox/server/internal/model"
 	"github.com/rpbox/server/internal/service"
+	"github.com/rpbox/server/internal/trp3"
 	"github.com/rpbox/server/pkg/validator"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 func buildItemPreviewURL(item model.Item, hasPreview bool) string {
-	if !hasPreview && item.Type != "artwork" {
+	if !hasPreview {
 		return ""
 	}
 	preview := strings.TrimSpace(item.PreviewImage)
 	if preview != "" && isImageURL(preview) {
 		return preview
 	}
-	version := item.UpdatedAt.Unix()
+	version := item.UpdatedAt.UnixMicro()
 	if item.PreviewImageUpdatedAt != nil {
-		version = item.PreviewImageUpdatedAt.Unix()
+		version = item.PreviewImageUpdatedAt.UnixMicro()
 	}
 	return fmt.Sprintf("/api/v1/images/item-preview/%d?w=400&q=80&v=%d", item.ID, version)
 }
@@ -189,10 +190,8 @@ func (s *Server) listItems(c *gin.Context) {
 
 	var authors []model.User
 	if len(authorIDs) > 0 {
-		// userAvatarURL uses UpdatedAt as the immutable image cache version.
-		// Keep it in this projection or every list entry gets the zero-time version
-		// and can remain pinned to a previously cached avatar.
-		database.DB.Select("id", "username", "avatar", "avatar_review_status", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").Where("id IN ?", authorIDs).Find(&authors)
+		// Include the review timestamp and its fallback for legacy avatars.
+		database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").Where("id IN ?", authorIDs).Find(&authors)
 	}
 
 	// 创建作者ID到用户信息的映射
@@ -229,8 +228,6 @@ func (s *Server) listItems(c *gin.Context) {
 				ensureItemPreviewUpdatedAt(&item)
 				previewURL = buildItemPreviewURL(item, true)
 			}
-		} else {
-			previewURL = buildItemPreviewURL(item, false)
 		}
 		result = append(result, ItemWithAuthor{
 			Item:                  item,
@@ -321,7 +318,7 @@ func (s *Server) listUserItemsByRelation(c *gin.Context, joinTable, orderColumn 
 
 	var authors []model.User
 	if len(authorIDs) > 0 {
-		database.DB.Select("id", "username", "avatar", "avatar_review_status", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").Where("id IN ?", authorIDs).Find(&authors)
+		database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").Where("id IN ?", authorIDs).Find(&authors)
 	}
 
 	authorMap := make(map[uint]model.User)
@@ -356,8 +353,6 @@ func (s *Server) listUserItemsByRelation(c *gin.Context, joinTable, orderColumn 
 				ensureItemPreviewUpdatedAt(&item)
 				previewURL = buildItemPreviewURL(item, true)
 			}
-		} else {
-			previewURL = buildItemPreviewURL(item, false)
 		}
 		result = append(result, ItemWithAuthor{
 			Item:                  item,
@@ -403,19 +398,20 @@ func (s *Server) createItem(c *gin.Context) {
 	userID := c.GetUint("user_id")
 
 	var req struct {
-		Name               string `json:"name" binding:"required"`
-		Type               string `json:"type" binding:"required"`
-		Icon               string `json:"icon"`
-		PreviewImage       string `json:"preview_image"`
-		Description        string `json:"description"`
-		DetailContent      string `json:"detail_content"`
-		ImportCode         string `json:"import_code"`
-		RawData            string `json:"raw_data"`
-		RequiresPermission bool   `json:"requires_permission"`
-		EnableWatermark    bool   `json:"enable_watermark"`
-		TagIDs             []uint `json:"tag_ids"`
-		Status             string `json:"status"`
-		IsPublic           *bool  `json:"is_public"`
+		Name               string             `json:"name" binding:"required"`
+		Type               string             `json:"type" binding:"required"`
+		Icon               string             `json:"icon"`
+		PreviewImage       string             `json:"preview_image"`
+		Description        string             `json:"description"`
+		DetailContent      string             `json:"detail_content"`
+		ImportCode         string             `json:"import_code"`
+		RawData            string             `json:"raw_data"`
+		AutoUpdate         *itemUpdateOptions `json:"auto_update"`
+		RequiresPermission bool               `json:"requires_permission"`
+		EnableWatermark    bool               `json:"enable_watermark"`
+		TagIDs             []uint             `json:"tag_ids"`
+		Status             string             `json:"status"`
+		IsPublic           *bool              `json:"is_public"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -442,7 +438,11 @@ func (s *Server) createItem(c *gin.Context) {
 		return
 	}
 
-	// 默认状态为草稿
+	source, err := prepareItemSource(req.AutoUpdate, req.Type, req.ImportCode)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if req.Status == "" {
 		req.Status = "draft"
 	}
@@ -501,6 +501,9 @@ func (s *Server) createItem(c *gin.Context) {
 		if err := tx.Create(&item).Error; err != nil {
 			return err
 		}
+		if err := saveItemSource(tx, item.ID, req.AutoUpdate, source); err != nil {
+			return err
+		}
 
 		for _, tagID := range req.TagIDs {
 			itemTag := model.ItemTag{
@@ -526,6 +529,9 @@ func (s *Server) createItem(c *gin.Context) {
 	ensureItemPreviewUpdatedAt(&item)
 	item.PreviewImage = buildItemPreviewURL(item, strings.TrimSpace(item.PreviewImage) != "")
 
+	if req.AutoUpdate != nil && req.AutoUpdate.Enabled && item.Status == "published" {
+		s.wakeItemUpdates(item.ID)
+	}
 	if item.Status != "draft" {
 		mentionMessage := "在作品《" + item.Name + "》中提到了你"
 		service.CreateMentionNotifications(userID, "item", item.ID, mentionMessage, item.DetailContent, item.Description)
@@ -645,7 +651,7 @@ func (s *Server) getItem(c *gin.Context) {
 		for _, img := range images {
 			imageList = append(imageList, ImageResponse{
 				ID:        img.ID,
-				ImageURL:  buildPublicURL(c, "/api/v1/items/"+id+"/images/"+strconv.Itoa(int(img.ID))),
+				ImageURL:  itemImageURL(c, img),
 				SortOrder: img.SortOrder,
 			})
 		}
@@ -654,6 +660,20 @@ func (s *Server) getItem(c *gin.Context) {
 
 	// 如果是作者，返回待审核编辑信息
 	if item.AuthorID == userID {
+		if item.Type == "item" || item.Type == "game" {
+			var enrolled int64
+			if err := database.DB.Model(&model.ItemUpdateSource{}).Where("item_id = ?", item.ID).Count(&enrolled).Error; err == nil {
+				response["auto_update_enabled"] = enrolled > 0
+				if enrolled > 0 {
+					var latest model.ItemUpdateProposal
+					err := database.DB.Select("item_update_proposals.id").Joins("JOIN item_update_sources src ON src.id = item_update_proposals.source_id").
+						Where("src.item_id = ? AND base_hash = ? AND submitted_at IS NULL", item.ID, codeHash(item.ImportCode)).Order("item_update_proposals.id DESC").Take(&latest).Error
+					if err == nil {
+						response["auto_update_proposal_id"] = latest.ID
+					}
+				}
+			}
+		}
 		var pendingEdit model.ItemPendingEdit
 		if err := database.DB.Where("item_id = ?", item.ID).First(&pendingEdit).Error; err == nil {
 			response["pending_edit"] = pendingEdit
@@ -664,6 +684,40 @@ func (s *Server) getItem(c *gin.Context) {
 		"code": 0,
 		"data": response,
 	})
+}
+
+func pendingFromItem(item model.Item) model.ItemPendingEdit {
+	return model.ItemPendingEdit{
+		ItemID:             item.ID,
+		AuthorID:           item.AuthorID,
+		Name:               item.Name,
+		Icon:               item.Icon,
+		PreviewImage:       item.PreviewImage,
+		Description:        item.Description,
+		DetailContent:      item.DetailContent,
+		ImportCode:         item.ImportCode,
+		RawData:            item.RawData,
+		RequiresPermission: item.RequiresPermission,
+		EnableWatermark:    item.EnableWatermark,
+		IsPublic:           item.IsPublic,
+		ReviewStatus:       "pending",
+	}
+}
+
+func persistItemEdit(tx *gorm.DB, edit *model.ItemPendingEdit) error {
+	if edit.ID != 0 {
+		return tx.Save(edit).Error
+	}
+	// GORM applies true defaults on insert, even for an explicitly private item.
+	public, watermark := edit.IsPublic, edit.EnableWatermark
+	if err := tx.Create(edit).Error; err != nil {
+		return err
+	}
+	if public == edit.IsPublic && watermark == edit.EnableWatermark {
+		return nil
+	}
+	edit.IsPublic, edit.EnableWatermark = public, watermark
+	return tx.Model(edit).Select("is_public", "enable_watermark").Updates(edit).Error
 }
 
 // updateItem 更新道具
@@ -686,18 +740,19 @@ func (s *Server) updateItem(c *gin.Context) {
 	}
 
 	var req struct {
-		Name               string  `json:"name"`
-		Description        string  `json:"description"`
-		DetailContent      string  `json:"detail_content"`
-		Icon               string  `json:"icon"`
-		PreviewImage       *string `json:"preview_image"`
-		ImportCode         string  `json:"import_code"`
-		RawData            string  `json:"raw_data"`
-		RequiresPermission *bool   `json:"requires_permission"`
-		EnableWatermark    *bool   `json:"enable_watermark"`
-		TagIDs             []uint  `json:"tag_ids"`
-		Status             string  `json:"status"`
-		IsPublic           *bool   `json:"is_public"`
+		Name               string             `json:"name"`
+		Description        string             `json:"description"`
+		DetailContent      string             `json:"detail_content"`
+		Icon               string             `json:"icon"`
+		PreviewImage       *string            `json:"preview_image"`
+		ImportCode         string             `json:"import_code"`
+		RawData            string             `json:"raw_data"`
+		AutoUpdate         *itemUpdateOptions `json:"auto_update"`
+		RequiresPermission *bool              `json:"requires_permission"`
+		EnableWatermark    *bool              `json:"enable_watermark"`
+		TagIDs             []uint             `json:"tag_ids"`
+		Status             string             `json:"status"`
+		IsPublic           *bool              `json:"is_public"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -731,70 +786,106 @@ func (s *Server) updateItem(c *gin.Context) {
 	}
 
 	// 如果道具已发布且审核通过，普通用户编辑需要创建待审核记录
+	if req.AutoUpdate != nil && item.AuthorID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有作者可以设置自动更新"})
+		return
+	}
+	code := req.ImportCode
+	if code == "" {
+		code = item.ImportCode
+	}
+	source, err := prepareItemSource(req.AutoUpdate, item.Type, code)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.AutoUpdate == nil && req.ImportCode != "" && req.ImportCode != item.ImportCode && (item.Type == "item" || item.Type == "game") {
+		var source model.ItemUpdateSource
+		result := database.DB.Select("root", "creator").Where("item_id = ?", item.ID).Limit(1).Find(&source)
+		if result.Error != nil {
+			c.JSON(500, gin.H{"error": "读取自动更新设置失败"})
+			return
+		}
+		if result.RowsAffected != 0 {
+			player, err := trp3.ParseExport(req.ImportCode)
+			if err != nil || player.Root != source.Root || player.Creator != source.Creator {
+				c.JSON(400, gin.H{"error": "玩家字串与已保存的完整代码不匹配。请上传对应的完整代码，或关闭自动更新。"})
+				return
+			}
+		}
+	}
 	if item.Status == "published" && item.ReviewStatus == "approved" && !isModerator {
 		// 创建或更新待审核编辑记录
 		var pendingEdit model.ItemPendingEdit
-		err := database.DB.Where("item_id = ?", item.ID).First(&pendingEdit).Error
-
-		if err != nil {
-			// 创建新的待审核编辑
-			pendingEdit = model.ItemPendingEdit{
-				ItemID:             item.ID,
-				AuthorID:           userID,
-				Name:               item.Name,
-				Icon:               item.Icon,
-				PreviewImage:       item.PreviewImage,
-				Description:        item.Description,
-				DetailContent:      item.DetailContent,
-				ImportCode:         item.ImportCode,
-				RawData:            item.RawData,
-				RequiresPermission: item.RequiresPermission,
-				EnableWatermark:    item.EnableWatermark,
-				IsPublic:           item.IsPublic,
-				ReviewStatus:       "pending",
+		err := database.DB.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, item.ID).Error; err != nil {
+				return err
 			}
-		}
+			if err := saveItemSource(tx, item.ID, req.AutoUpdate, source); err != nil {
+				return err
+			}
+			err := tx.Where("item_id = ?", item.ID).First(&pendingEdit).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				pendingEdit = pendingFromItem(item)
+			} else if err != nil {
+				return err
+			}
+			before := pendingEdit
 
-		// 更新待审核编辑的字段
-		if req.Name != "" {
-			pendingEdit.Name = req.Name
-		}
-		if req.Description != "" {
-			pendingEdit.Description = req.Description
-		}
-		if req.Icon != "" {
-			pendingEdit.Icon = req.Icon
-		}
-		if req.PreviewImage != nil {
-			pendingEdit.PreviewImage = *req.PreviewImage
-		}
-		if req.DetailContent != "" {
-			pendingEdit.DetailContent = req.DetailContent
-		}
-		if req.ImportCode != "" {
-			pendingEdit.ImportCode = req.ImportCode
-		}
-		if req.RawData != "" {
-			pendingEdit.RawData = req.RawData
-		}
-		if req.RequiresPermission != nil {
-			pendingEdit.RequiresPermission = *req.RequiresPermission
-		}
-		if req.EnableWatermark != nil {
-			pendingEdit.EnableWatermark = *req.EnableWatermark
-		}
-		if req.IsPublic != nil {
-			pendingEdit.IsPublic = *req.IsPublic
-		}
-		pendingEdit.ReviewStatus = "pending"
-		pendingEdit.ReviewerID = nil
-		pendingEdit.ReviewComment = ""
-		pendingEdit.ReviewedAt = nil
+			// 更新待审核编辑的字段
+			if req.Name != "" {
+				pendingEdit.Name = req.Name
+			}
+			if req.Description != "" {
+				pendingEdit.Description = req.Description
+			}
+			if req.Icon != "" {
+				pendingEdit.Icon = req.Icon
+			}
+			if req.PreviewImage != nil {
+				pendingEdit.PreviewImage = *req.PreviewImage
+			}
+			if req.DetailContent != "" {
+				pendingEdit.DetailContent = req.DetailContent
+			}
+			if req.ImportCode != "" {
+				pendingEdit.ImportCode = req.ImportCode
+			}
+			if req.RawData != "" {
+				pendingEdit.RawData = req.RawData
+			}
+			if req.RequiresPermission != nil {
+				pendingEdit.RequiresPermission = *req.RequiresPermission
+			}
+			if req.EnableWatermark != nil {
+				pendingEdit.EnableWatermark = *req.EnableWatermark
+			}
+			if req.IsPublic != nil {
+				pendingEdit.IsPublic = *req.IsPublic
+			}
+			if req.AutoUpdate != nil && before == pendingEdit {
+				return nil
+			}
+			if before != pendingEdit {
+				pendingEdit.AutoUpdateBaseHash = ""
+			}
+			pendingEdit.ReviewStatus = "pending"
+			pendingEdit.ReviewerID = nil
+			pendingEdit.ReviewComment = ""
+			pendingEdit.ReviewedAt = nil
 
+			return persistItemEdit(tx, &pendingEdit)
+		})
 		if err != nil {
-			database.DB.Create(&pendingEdit)
-		} else {
-			database.DB.Save(&pendingEdit)
+			c.JSON(500, gin.H{"error": "保存道具更新失败"})
+			return
+		}
+		if req.AutoUpdate != nil && req.AutoUpdate.Enabled {
+			s.wakeItemUpdates(item.ID)
+		}
+		if req.AutoUpdate != nil && pendingEdit.ID == 0 {
+			c.JSON(200, gin.H{"code": 0, "message": "自动更新设置已保存", "settings_only": true})
+			return
 		}
 
 		c.JSON(http.StatusOK, gin.H{
@@ -880,6 +971,9 @@ func (s *Server) updateItem(c *gin.Context) {
 		if err := tx.Save(&item).Error; err != nil {
 			return err
 		}
+		if err := saveItemSource(tx, item.ID, req.AutoUpdate, source); err != nil {
+			return err
+		}
 		if item.Status == "published" && item.ReviewStatus == "approved" {
 			if _, err := service.AwardActivityReward(tx, userID, "item_publish", fmt.Sprintf("item:%d", item.ID), 0, service.ItemPublishExperience); err != nil {
 				return err
@@ -898,6 +992,9 @@ func (s *Server) updateItem(c *gin.Context) {
 		service.CreateMentionNotifications(userID, "item", item.ID, mentionMessage, item.DetailContent, item.Description)
 	}
 	if wasPublished && item.Status == "published" && item.ReviewStatus == "approved" {
+		if req.AutoUpdate != nil && req.AutoUpdate.Enabled {
+			s.wakeItemUpdates(item.ID)
+		}
 		notifyItemFollowers(item)
 	}
 
@@ -1135,7 +1232,7 @@ func (s *Server) getItemComments(c *gin.Context) {
 	for _, comment := range comments {
 		comment.Content = compatibleCommentContent(comment.Content, comment.ImageURL, comment.ImageReviewStatus)
 		var user model.User
-		database.DB.Select("id", "username", "avatar", "avatar_review_status", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").First(&user, comment.UserID)
+		database.DB.Select("id", "username", "avatar", "avatar_review_status", "avatar_reviewed_at", "role", "is_sponsor", "sponsor_level", "sponsor_color", "sponsor_bold", "name_style_preference", "activity_experience", "updated_at").First(&user, comment.UserID)
 		nameColor, nameBold := userDisplayStyle(user)
 		levelInfo := resolveForumLevelInfo(user.ActivityExperience)
 		result = append(result, CommentWithUser{

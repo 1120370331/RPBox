@@ -1,4 +1,7 @@
+import { en as autoUpdate } from '@shared/components/itemUpdateMessages'
+
 export default {
+  autoUpdate,
   title: 'Creative Market',
   tabs: {
     all: 'All',

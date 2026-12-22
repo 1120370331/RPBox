@@ -318,6 +318,7 @@ function resolveGuildAvatar(guild: Guild) {
   return getImageUrl('guild-avatar', guild.id, {
     w: 200,
     q: 80,
+    v: guild.avatar_updated_at || guild.updated_at,
   })
 }
 

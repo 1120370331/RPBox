@@ -102,7 +102,11 @@ func (s *Server) uploadToOSS(key string, data []byte, contentType string) error 
 	if contentType != "" {
 		options = append(options, oss.ContentType(contentType))
 	}
-	return bucket.PutObject(normalized, bytes.NewReader(data), options...)
+	if err := bucket.PutObject(normalized, bytes.NewReader(data), options...); err != nil {
+		return err
+	}
+	s.ossImages.invalidate(normalized)
+	return nil
 }
 
 func (s *Server) uploadFileToOSS(key string, filePath string, contentType string) error {
@@ -120,7 +124,11 @@ func (s *Server) uploadFileToOSS(key string, filePath string, contentType string
 	if contentType != "" {
 		options = append(options, oss.ContentType(contentType))
 	}
-	return bucket.PutObjectFromFile(normalized, filePath, options...)
+	if err := bucket.PutObjectFromFile(normalized, filePath, options...); err != nil {
+		return err
+	}
+	s.ossImages.invalidate(normalized)
+	return nil
 }
 
 func (s *Server) readObjectFromOSS(key string) (io.ReadCloser, string, int64, error) {
@@ -164,29 +172,35 @@ func (s *Server) readImageFromOSS(key string) ([]byte, string, error) {
 		return nil, "", errors.New("empty object key")
 	}
 
+	if cacheableOSSImage(normalized) {
+		return s.ossImages.load(normalized, s.fetchOSSImage)
+	}
+	return s.fetchOSSImage(normalized)
+}
+
+func (s *Server) fetchOSSImage(key string) ([]byte, string, error) {
 	bucket, err := s.getOSSBucket()
 	if err != nil {
 		return nil, "", err
 	}
 
-	meta, err := bucket.GetObjectMeta(normalized)
-	contentType := ""
-	if err == nil {
-		contentType = strings.TrimSpace(strings.Split(meta.Get("Content-Type"), ";")[0])
-	}
-
-	body, err := bucket.GetObject(normalized)
+	var headers http.Header
+	body, err := bucket.GetObject(key, oss.GetResponseHeader(&headers))
 	if err != nil {
 		return nil, "", err
 	}
 	defer body.Close()
 
-	limit := io.LimitReader(body, remoteImageMaxBytes)
+	limit := io.LimitReader(body, remoteImageMaxBytes+1)
 	data, err := io.ReadAll(limit)
 	if err != nil {
 		return nil, "", err
 	}
 
+	if len(data) > remoteImageMaxBytes {
+		return nil, "", errors.New("OSS image exceeds size limit")
+	}
+	contentType := strings.TrimSpace(strings.Split(headers.Get("Content-Type"), ";")[0])
 	if contentType == "" {
 		contentType = http.DetectContentType(data)
 	}
@@ -205,7 +219,11 @@ func (s *Server) deleteFromOSS(key string) error {
 		return err
 	}
 
-	return bucket.DeleteObject(normalized)
+	if err := bucket.DeleteObject(normalized); err != nil {
+		return err
+	}
+	s.ossImages.invalidate(normalized)
+	return nil
 }
 
 func normalizeOSSKey(key string) string {

@@ -1041,22 +1041,11 @@ func (s *Server) listGuildMembers(c *gin.Context) {
 	}
 
 	var users []model.User
-	database.DB.Select("id, username, role, is_sponsor, sponsor_level, sponsor_color, sponsor_bold, name_style_preference, activity_experience, updated_at").Where("id IN ?", userIDs).Find(&users)
+	// Only the presence and version are needed, even for legacy inline avatars.
+	database.DB.Select("id, username, role, is_sponsor, sponsor_level, sponsor_color, sponsor_bold, name_style_preference, activity_experience, updated_at, avatar_review_status, avatar_reviewed_at, SUBSTR(TRIM(avatar), 1, 1) AS avatar").Where("id IN ?", userIDs).Find(&users)
 	userMap := make(map[uint]model.User)
 	for _, u := range users {
 		userMap[u.ID] = u
-	}
-
-	var usersWithAvatar []uint
-	if len(userIDs) > 0 {
-		database.DB.Model(&model.User{}).
-			Select("id").
-			Where("id IN ? AND TRIM(COALESCE(avatar, '')) <> ''", userIDs).
-			Pluck("id", &usersWithAvatar)
-	}
-	hasAvatarMap := make(map[uint]bool, len(usersWithAvatar))
-	for _, uid := range usersWithAvatar {
-		hasAvatarMap[uid] = true
 	}
 
 	type MemberInfo struct {
@@ -1070,14 +1059,10 @@ func (s *Server) listGuildMembers(c *gin.Context) {
 	for i, m := range members {
 		user := userMap[m.UserID]
 		nameColor, nameBold := userDisplayStyle(user)
-		avatar := ""
-		if hasAvatarMap[m.UserID] {
-			avatar = buildAPIURL(s.cfg.Server.ApiHost, fmt.Sprintf("/api/v1/images/user-avatar/%d?w=80&q=80&v=%d", user.ID, user.UpdatedAt.Unix()))
-		}
 		result[i] = MemberInfo{
 			GuildMember: m,
 			Username:    user.Username,
-			Avatar:      avatar,
+			Avatar:      userAvatarURL(s.cfg.Server.ApiHost, user),
 			NameColor:   nameColor,
 			NameBold:    nameBold,
 		}
@@ -1485,9 +1470,10 @@ func (s *Server) uploadGuildBanner(c *gin.Context) {
 	}
 
 	// 更新数据库
+	now := time.Now()
 	if err := database.DB.Model(&model.Guild{}).Where("id = ?", guildID).Updates(map[string]interface{}{
 		"banner":            bannerURL,
-		"banner_updated_at": time.Now(),
+		"banner_updated_at": now,
 	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新头图失败"})
 		return
@@ -1495,7 +1481,7 @@ func (s *Server) uploadGuildBanner(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "头图更新成功",
-		"banner":  buildAPIURL(s.cfg.Server.ApiHost, fmt.Sprintf("/api/v1/images/guild-banner/%d?w=600&q=80&v=%d", guildID, time.Now().Unix())),
+		"banner":  buildAPIURL(s.cfg.Server.ApiHost, guildBannerURLFromMeta(uint(guildID), now, &now)),
 	})
 }
 

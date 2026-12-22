@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useToastStore } from '@shared/stores/toast'
 import { useUserStore } from '@shared/stores/user'
 import { deleteItem, listItems, type Item } from '@/api/item'
-import { resolveApiUrl } from '@/api/image'
+import { itemPreviewUrl } from '@/api/image'
 import CachedImage from '@/components/CachedImage.vue'
 
 const router = useRouter()
@@ -104,7 +104,7 @@ onMounted(loadMyItems)
             <div class="item-icon">
               <CachedImage
                 v-if="item.preview_image_url || item.preview_image"
-                :src="resolveApiUrl(item.preview_image_url || item.preview_image || '')"
+                :src="itemPreviewUrl(item)"
                 alt=""
               />
               <i v-else class="ri-box-3-line" />

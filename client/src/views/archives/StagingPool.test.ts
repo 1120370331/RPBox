@@ -32,7 +32,11 @@ function logs(records: ChatRecord[]): AccountChatLogs[] {
 }
 
 async function mountPool(records: ChatRecord[], accountLogs = logs(records)) {
-  invoke.mockResolvedValue(accountLogs)
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'import_chat_history') return records.length
+    if (command === 'load_chat_history') return { accounts: accountLogs, archived_keys: [], total: records.length }
+    if (command === 'chat_history_profiles') return {}
+  })
   const wrapper = mount(StagingPool, {
     props: { active: true },
     global: {
@@ -50,8 +54,35 @@ async function mountPool(records: ChatRecord[], accountLogs = logs(records)) {
 describe('StagingPool', () => {
   beforeEach(() => {
     localStorage.clear()
+    localStorage.setItem('user', JSON.stringify({ id: 42, username: 'story-owner' }))
     localStorage.setItem('wow_path', 'C:\\Games\\World of Warcraft')
     invoke.mockReset()
+  })
+
+  it('can read previously imported records without WoW and reveal cloud-archived originals', async () => {
+    localStorage.removeItem('wow_path')
+    const wrapper = await mountPool([makeRecord({ record_key: 'local-a', content: 'saved offline' })])
+    expect(invoke).toHaveBeenCalledWith('load_chat_history', { ownerId: 42, limit: 5000 })
+    expect(invoke.mock.calls.some(([name]) => name === 'import_chat_history')).toBe(false)
+    expect(wrapper.text()).toContain('saved offline')
+    await (wrapper.vm as unknown as { removeArchivedRecords: (keys: string[]) => Promise<void> })
+      .removeArchivedRecords(['local-a'])
+    expect(invoke).toHaveBeenCalledWith('mark_chat_archived', { ownerId: 42, keys: ['local-a'] })
+    expect(wrapper.text()).not.toContain('saved offline')
+    await wrapper.get('.local-scope input').setValue(true)
+    expect(wrapper.text()).toContain('saved offline')
+    expect(wrapper.emitted('archive')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps local records accessible after the addon path disappears', async () => {
+    const wrapper = await mountPool([makeRecord({ content: 'preserved after rescan' })])
+    invoke.mockRejectedValueOnce(new Error('Missing WoW folder'))
+    await wrapper.get('.ledger-header .r-button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.sync-error').text()).toContain('Missing WoW folder')
+    expect(wrapper.text()).toContain('preserved after rescan')
+    wrapper.unmount()
   })
 
   it('selects and archives same-second records by stable key', async () => {
