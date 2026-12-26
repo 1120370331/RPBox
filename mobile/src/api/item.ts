@@ -164,8 +164,8 @@ export function likeItem(id: number) { return request.post(`/items/${id}/like`) 
 export function unlikeItem(id: number) { return request.delete(`/items/${id}/like`) }
 export function favoriteItem(id: number) { return request.post(`/items/${id}/favorite`) }
 export function unfavoriteItem(id: number) { return request.delete(`/items/${id}/favorite`) }
-export function downloadItem(id: number, pairing?: string) {
-  return request.post<{ import_code: string }>(`/items/${id}/download`, pairing ? {pairing} : undefined)
+export function downloadItem(id: number) {
+  return request.post<{ import_code: string }>(`/items/${id}/download`)
 }
 export function listItemComments(id: number) {
   return request.get<ItemComment[] | { comments: ItemComment[] }>(`/items/${id}/comments`)

@@ -2,33 +2,22 @@
 local _, ns = ...
 local sha512, hexBytes, check, canonical = ns.SHA512, ns.HexBytes, ns.VerifyEd25519, ns.ItemCanonical
 local public = ns.HexBytes("d4453fbace03a801f0c0c16ceba14c8c867dd9ef7917b6860e8c4b76002c5fb0")
-local cache, pending, generation = {}, {}, 0
+local cache, pending = {}, {}
 local hooked = false
 
-local function devices()
-    RPBox_Config.guardDevices = RPBox_Config.guardDevices or {}
-    return RPBox_Config.guardDevices
-end
-
-function ns.PairItemGuard(secret, clear)
-    local keys = devices()
-    if clear then
-        RPBox_Config.guardDevices = {}
-        print("|cffffcc44[RPBox]|r 已清除道具来源配对。未认证的道具仍可使用。")
-    elseif not secret or secret == "" then
-        print(("[RPBox] 已配对 %d 台客户端。在 RPBox 道具详情复制配对命令并粘贴执行，请勿转发。"):format(#keys))
-        return
-    elseif #secret == 32 and secret:match("^[0-9a-f]+$") then
-        local digest = sha512(secret)
-        for i=#keys,1,-1 do if keys[i] == digest then table.remove(keys,i) end end
-        if #keys >= 4 then table.remove(keys,1) end
-        keys[#keys+1] = digest
-        print("|cff66df96[RPBox]|r 配对成功。现在可从该客户端复制道具，导入后在背包悬停查看来源。")
-    else
-        print("|cffff785f[RPBox]|r 命令格式有误，请从 RPBox 道具详情重新复制。")
-        return
+-- New exports carry the signature inside the class metadata. The first
+-- beta's root receipt can also establish provenance, without device state.
+local function signatureFor(root)
+    if type(root) ~= "table" then return nil end
+    local meta = type(root.MD)=="table" and root.MD or {}
+    local signature = meta.RPBOX_SIGNATURE
+    if signature ~= nil then
+        if root.RPBOX_RECEIPT ~= nil or type(signature)~="string" or signature:sub(1,7)~="rpbox2:" then return false end
+        return signature
     end
-    generation, cache = generation+1, {}
+    local legacy = root.RPBOX_RECEIPT
+    if legacy ~= nil and (type(legacy)~="string" or legacy:sub(1,7)~="rpbox1:") then return false end
+    return legacy
 end
 
 -- A nested item must be the very same object registered from the signed root.
@@ -49,15 +38,17 @@ local function owns(rootID,root,id,class)
 end
 
 local function verify(raw,receipt,tick)
-    local payload,nonce,audience,digest,sig = receipt:match(
-        "^(rpbox1:%d+:%d+:([0-9a-f]+):([0-9a-f]+):([0-9a-f]+)):([0-9a-f]+)$")
-    if not payload or #nonce~=32 or #audience~=32 or #digest~=128 or #sig~=128 then return "invalid" end
+    local payload,digest,sig = receipt:match("^(rpbox2:%d+:%d+:([0-9a-f]+)):([0-9a-f]+)$")
+    if not payload then
+        local nonce,audience
+        payload,nonce,audience,digest,sig = receipt:match(
+            "^(rpbox1:%d+:%d+:([0-9a-f]+):([0-9a-f]+):([0-9a-f]+)):([0-9a-f]+)$")
+        if not payload or #nonce~=32 or #audience~=32 then return "invalid" end
+    end
+    if #digest~=128 or #sig~=128 then return "invalid" end
     if not check(public,payload,hexBytes(sig),tick) then return "invalid" end
     if sha512(raw,tick)~=digest then return "invalid" end
-    for _,key in ipairs(devices()) do
-        if sha512("RPBox/pair/v1;"..key..";"..nonce):sub(1,32)==audience then return "verified" end
-    end
-    return "foreign"
+    return "verified"
 end
 
 -- Split public-key verification and hashing over frames. Cache only an exact
@@ -74,15 +65,15 @@ local function schedule(job)
         local ok,state=coroutine.resume(thread)
         if ok and coroutine.status(thread)~="dead" then C_Timer.After(0,advance); return end
         pending[job.root]=nil
-        if not ok or job.generation~=generation then state="invalid" end
-        if ok and job.generation==generation then
+        if not ok then state="invalid" end
+        if ok then
             if #cache>=4 then table.remove(cache,1) end
             cache[#cache+1]={raw=job.raw,receipt=job.receipt,state=state}
         end
         for _,handler in pairs(job.handlers) do
             local current=TRP3_DB.global[job.id]
             local valid,same=pcall(canonical,job.id,current)
-            local status=(valid and current==job.root and same==job.raw and current.RPBOX_RECEIPT==job.receipt) and state or "invalid"
+            local status=(valid and current==job.root and same==job.raw and signatureFor(current)==job.receipt) and state or "invalid"
             handler(status=="verified",status)
         end
     end
@@ -92,8 +83,8 @@ end
 function ns.VerifyItemSignature(id,class,callback,channel)
     local rootID=TRP3_API.extended.getRootClassID(id)
     local root=TRP3_DB and TRP3_DB.global and TRP3_DB.global[rootID]
-    if not root or root.RPBOX_RECEIPT==nil then return false,"unsigned" end
-    local receipt=root.RPBOX_RECEIPT
+    local receipt=signatureFor(root)
+    if receipt==nil then return false,"unsigned" end
     if type(receipt)~="string" or #receipt>400 then return false,"invalid" end
     local ok,raw=pcall(canonical,rootID,root)
     if not ok or not owns(rootID,root,id,class) then return false,"invalid" end
@@ -105,7 +96,7 @@ function ns.VerifyItemSignature(id,class,callback,channel)
         local count=0
         for _ in pairs(pending) do count=count+1 end
         if count>=4 then return false,"unsigned" end
-        job={id=rootID,root=root,receipt=receipt,raw=raw,generation=generation,handlers={}}
+        job={id=rootID,root=root,receipt=receipt,raw=raw,handlers={}}
         pending[root]=job
         schedule(job)
     elseif job.raw~=raw or job.receipt~=receipt then return false,"invalid" end
@@ -116,7 +107,6 @@ end
 local labels={
     verified="|cff66df96RPBox 来源已认证|r",
     invalid="|cffff785fRPBox 签名校验失败，内容可能已更改|r",
-    foreign="|cffb9bdc7RPBox 未认证（未配对或来自其他设备）|r",
     checking="|cffb9bdc7正在校验 RPBox 来源…|r",
 }
 
@@ -124,6 +114,16 @@ function ns.InstallItemTooltip()
     local tip=TRP3_ItemTooltip
     if not tip or hooked then return end
     hooked=true
+    -- TRP3's importer copies MD into its own database before registering.
+    -- Pre-verify that exact object after import. Hover still rechecks content.
+    if hooksecurefunc and TRP3_API.extended.registerObject then
+        hooksecurefunc(TRP3_API.extended,"registerObject",function(id,root)
+            if not signatureFor(root) or TRP3_DB.global[id]~=root then return end
+            C_Timer.After(0,function()
+                if TRP3_DB.global[id]==root then ns.VerifyItemSignature(id,root) end
+            end)
+        end)
+    end
     local serial=0
     tip:HookScript("OnShow",function(self)
         serial=serial+1

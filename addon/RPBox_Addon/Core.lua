@@ -4,7 +4,7 @@
 local ADDON_NAME, ns = ...
 
 -- 版本信息
-ns.VERSION = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "1.0.16-beta.1"
+ns.VERSION = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "1.0.16-beta.2"
 
 -- 公开 API
 RPBox_API = ns
@@ -922,7 +922,6 @@ local function ShowHelp()
     print("  /rpbox log [today] - 打开回放窗口")
     print("  /rpbox item mark/list - 道具标记")
     print("  /rpbox guard - 打开 TRP3 道具防护中心")
-    print("  /rpbox pair - 查看来源认证配对状态，/rpbox unpair - 清除配对")
     print("  /rpbox cache list - 列出已缓存的人物卡")
     print("  /rpbox cache stats - 显示缓存统计")
     print("  /rpbox cache import - 导入TRP3所有人物卡")
@@ -991,8 +990,6 @@ local function HandleSlashCommand(msg)
         else
             print("|cFF00FF00[RPBox]|r 用法: /rpbox item mark/list")
         end
-    elseif cmd == "pair" or cmd == "unpair" then
-        ns.PairItemGuard(subcmd, cmd == "unpair")
     elseif cmd == "guard" then
         ns.ItemGuard:ShowCenter()
     elseif cmd == "cache" or cmd == "profiles" then

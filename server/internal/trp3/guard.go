@@ -3,10 +3,8 @@ package trp3
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -20,7 +18,7 @@ import (
 	"github.com/yuin/gopher-lua/parse"
 )
 
-const receiptField = "RPBOX_RECEIPT"
+const signatureField = "RPBOX_SIGNATURE"
 
 // Finding contains human-readable diagnostics, never executable source.
 type Finding struct {
@@ -203,7 +201,11 @@ func inspect(ctx context.Context, e *Export, report *Report) error {
 		return errFormat
 	}
 	root, ok := object.(*lua.LTable)
-	if !ok || root.RawGetString(receiptField) != lua.LNil {
+	if !ok || root.RawGetString("RPBOX_RECEIPT") != lua.LNil {
+		return errFormat
+	}
+	meta, ok := root.RawGetString("MD").(*lua.LTable)
+	if !ok || meta.RawGetString(signatureField) != lua.LNil {
 		return errFormat
 	}
 	protos, err := compiled()
@@ -283,26 +285,19 @@ func (r *Report) Stored() string {
 	return string(b)
 }
 
-// Issue binds the actual approved player export to one paired recipient.
-// Recipient tags are per receipt. Neither the pairing secret nor user ID is exported.
-func (r *Report) Issue(key ed25519.PrivateKey, code string, item, author uint, pairing string) (string, error) {
-	if len(key) != ed25519.PrivateKeySize || len(pairing) != 128 || r == nil || r.Rules != ruleID || r.Status != "pass" || len(r.Digest) != 128 || r.Hash != fmt.Sprintf("%x", sha256.Sum256([]byte(code))) {
-		return "", errFormat
-	}
-	if _, err := hex.DecodeString(pairing); err != nil {
+// Issue embeds the signed provenance in TRP3's normal class metadata. The
+// export tuple keeps its original shape and contains no recipient information.
+func (r *Report) Issue(key ed25519.PrivateKey, code string, item, author uint) (string, error) {
+	if len(key) != ed25519.PrivateKeySize || r == nil || r.Rules != ruleID || r.Status != "pass" || len(r.Digest) != 128 || r.Hash != fmt.Sprintf("%x", sha256.Sum256([]byte(code))) {
 		return "", errFormat
 	}
 	e, err := ParseExport(code)
 	if err != nil {
 		return "", err
 	}
-	nonce := make([]byte, 16)
-	if _, err = rand.Read(nonce); err != nil {
-		return "", err
-	}
-	audience := sha512.Sum512([]byte(fmt.Sprintf("RPBox/pair/v1;%s;%x", pairing, nonce)))
-	payload := fmt.Sprintf("rpbox1:%d:%d:%x:%x:%s", item, author, nonce, audience[:16], r.Digest)
-	receipt := fmt.Sprintf("%s:%x", payload, ed25519.Sign(key, []byte(payload)))
-	class := tableWith(e.class, map[string]string{"^S" + receiptField: "^S" + receipt})
+	payload := fmt.Sprintf("rpbox2:%d:%d:%s", item, author, r.Digest)
+	signature := fmt.Sprintf("%s:%x", payload, ed25519.Sign(key, []byte(payload)))
+	meta := tableWith(e.meta, map[string]string{"^S" + signatureField: "^S" + signature})
+	class := tableWith(e.class, map[string]string{"^SMD": meta})
 	return pack("^1" + tableWith(e.tuple, map[string]string{"^N3": class}) + "^^")
 }

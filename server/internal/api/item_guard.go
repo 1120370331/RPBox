@@ -63,8 +63,8 @@ func checkReview(report *trp3.Report, req ReviewRequest) error {
 	return nil
 }
 
-func (s *Server) itemDistributionCode(item model.Item, pairing string) string {
-	if len(pairing) != 128 || len(s.itemKey) != ed25519.PrivateKeySize ||
+func (s *Server) itemDistributionCode(item model.Item) string {
+	if len(s.itemKey) != ed25519.PrivateKeySize ||
 		!item.IsPublic || item.Status != "published" || item.ReviewStatus != "approved" {
 		return item.ImportCode
 	}
@@ -79,7 +79,7 @@ func (s *Server) itemDistributionCode(item model.Item, pairing string) string {
 			return item.ImportCode
 		}
 	}
-	code, err := report.Issue(s.itemKey, item.ImportCode, item.ID, item.AuthorID, pairing)
+	code, err := report.Issue(s.itemKey, item.ImportCode, item.ID, item.AuthorID)
 	if err != nil {
 		return item.ImportCode
 	}

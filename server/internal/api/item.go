@@ -1079,13 +1079,6 @@ func (s *Server) downloadItem(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "道具不存在"})
 		return
 	}
-	var req struct {
-		Pairing string `json:"pairing"`
-	}
-	if c.Request.ContentLength != 0 && (c.Request.ContentLength > 2048 || c.ShouldBindJSON(&req) != nil) {
-		c.JSON(400, gin.H{"error": "领取参数无效"})
-		return
-	}
 	// 检查用户是否已经下载过（每用户每道具最多贡献1次下载量）
 	var existingDownload model.ItemDownload
 	err := database.DB.Where("item_id = ? AND user_id = ?", item.ID, userID).First(&existingDownload).Error
@@ -1118,7 +1111,7 @@ func (s *Server) downloadItem(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0,
 		"data": gin.H{
-			"import_code": s.itemDistributionCode(item, req.Pairing),
+			"import_code": s.itemDistributionCode(item),
 		},
 	})
 }

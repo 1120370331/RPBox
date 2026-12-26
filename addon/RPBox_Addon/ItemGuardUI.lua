@@ -187,8 +187,6 @@ function Guard:ShowReport(item)
             f.signature:SetText(red .. "RPBox 签名校验失败，内容可能已更改|r")
         elseif state == "checking" then
             f.signature:SetText(gray .. "正在校验 RPBox 来源…|r")
-        elseif state == "foreign" then
-            f.signature:SetText(gray .. "RPBox 未认证（未配对或来自其他设备）|r")
         else
             f.signature:SetText(gray .. "RPBox 签名未认证（可选，不影响使用）|r")
         end

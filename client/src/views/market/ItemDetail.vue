@@ -23,7 +23,6 @@ import { useEmoteStore } from '@/stores/emote'
 import { createContentReport, createUserBlock, type ReportTargetType } from '@/api/safety'
 import CollectionBanner from '@/components/CollectionBanner.vue'
 import { sharePublicSitePath } from '@/utils/desktopDeepLink'
-import { itemPairCommand, itemPairing } from '@shared/utils/itemPairing'
 
 const route = useRoute()
 const router = useRouter()
@@ -322,22 +321,13 @@ watch(() => route.query.comment, () => {
   scrollToCommentFromRoute()
 })
 
-async function copyPairCommand() {
-  try {
-    await navigator.clipboard.writeText(itemPairCommand(currentUserId.value))
-    toast.success('配对命令已复制。请粘贴到装有 RPBox 插件的游戏聊天框执行一次，请勿转发。')
-  } catch {
-    toast.error('未能复制配对命令，请检查登录状态和剪贴板权限')
-  }
-}
-
 async function distributionCode() {
   const current = item.value
   if (!current?.import_code) return ''
   if (isPreview.value) return current.import_code
   let code = current.import_code
   try {
-    const res = await downloadItem(current.id, await itemPairing(currentUserId.value))
+    const res = await downloadItem(current.id)
     if (res.code === 0 && res.data.import_code) code = res.data.import_code
   } catch {
     // Preserve the original unsigned export when the service is unavailable.
@@ -954,9 +944,6 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
         </div>
 
         <div class="secondary-actions" v-if="!isArtwork">
-          <button v-if="!isPreview && (item?.type === 'item' || item?.type === 'game')" class="download-btn" @click="copyPairCommand">
-            <i class="ri-shield-keyhole-line"></i> 复制插件配对命令
-          </button>
           <button class="download-btn" @click="handleDownload">
             <i class="ri-eye-line"></i> {{ t('market.detail.actions.viewImportCode') }}
           </button>

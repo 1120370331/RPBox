@@ -24,7 +24,7 @@ func TestGuardExport(t *testing.T) {
 			}
 			t.Fatalf("%+v: %v", r, inspect(context.Background(), e, r))
 		}
-		issued, err := r.Issue(private, raw, 1, 2, strings.Repeat("a", 128))
+		issued, err := r.Issue(private, raw, 1, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,10 @@ func TestGuardExport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		value, _ := stringValue(e.class["^S"+receiptField])
+		value, err := stringValue(e.meta["^S"+signatureField])
+		if err != nil || !strings.HasPrefix(value, "rpbox2:1:2:") || e.class["^SRPBOX_RECEIPT"] != "" {
+			t.Fatalf("signature not embedded in MD: %v", err)
+		}
 		last := strings.LastIndex(value, ":")
 		if last < 0 {
 			t.Fatal("missing receipt")
@@ -41,7 +44,7 @@ func TestGuardExport(t *testing.T) {
 		if !ed25519.Verify(pub, []byte(value[:last]), sig) || !strings.HasSuffix(value[:last], r.Digest) {
 			t.Fatal("signature")
 		}
-		if _, err := r.Issue(private, raw+"x", 1, 2, strings.Repeat("a", 128)); err == nil {
+		if _, err := r.Issue(private, raw+"x", 1, 2); err == nil {
 			t.Fatal("substitution")
 		}
 		if Scan(issued, "").Status == "pass" {

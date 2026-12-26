@@ -11,8 +11,7 @@ import SafetyReportSheet from '@/components/SafetyReportSheet.vue'
 import UserLevelBadge from '@/components/UserLevelBadge.vue'
 import { ensureEmoteMapLoaded, renderTextWithEmotes } from '@/utils/emote'
 import { handleJumpLinkClick, sanitizeJumpLinks } from '@/utils/jumpLink'
-import { shareRouteLink, shareTextFile, copyTextToClipboard } from '@/utils/mobileShare'
-import { itemPairCommand, itemPairing } from '@shared/utils/itemPairing'
+import { shareRouteLink, shareTextFile } from '@/utils/mobileShare'
 import { sanitizeRichHtml } from '@/utils/sanitizeHtml'
 import { createContentReport, createUserBlock, type ReportTargetType } from '@/api/safety'
 import { useUserStore } from '@shared/stores/user'
@@ -259,15 +258,6 @@ function buildSharedItemFilename() {
   return `${safeName || 'RPBox Item'}.txt`
 }
 
-async function copyPairCommand() {
-  try {
-    await copyTextToClipboard(itemPairCommand(userStore.user?.id))
-    toast.success('配对命令已复制。请在游戏聊天框执行一次，请勿转发。')
-  } catch {
-    toast.error('配对命令复制失败')
-  }
-}
-
 async function toggleLike() {
   if (!item.value) return
   try {
@@ -309,7 +299,7 @@ async function shareImportCodeFile() {
   try {
     const id = item.value?.id
     if (!id) return
-    const result = await downloadItem(id, await itemPairing(userStore.user?.id)).catch(() => null)
+    const result = await downloadItem(id).catch(() => null)
     if (item.value?.id !== id) return
     await shareTextFile({
       filename: buildSharedItemFilename(),
@@ -576,9 +566,6 @@ onMounted(async () => {
           </button>
         </section>
 
-        <section v-if="item?.type === 'item' || item?.type === 'game'" class="share-row">
-          <button class="share-btn" @click="copyPairCommand"><i class="ri-shield-keyhole-line" /> 复制插件配对命令</button>
-        </section>
         <section v-if="canUseSafetyActions" class="safety-row">
           <button class="share-btn" @click="openItemReport">
             <i class="ri-alarm-warning-line" /> 举报内容

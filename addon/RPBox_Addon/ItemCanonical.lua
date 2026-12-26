@@ -39,7 +39,9 @@ function ns.ItemCanonical(id, root)
             seen[v] = true
             local keys = {}
             for k in pairs(v) do
-                if not (depth == 0 and skip[k]) then
+                -- Omit only the root metadata's signature, never identically
+                -- named fields in a workflow, child, or linked document.
+                if not (depth == 0 and skip[k]) and not (depth == 1 and v == root.MD and k == "RPBOX_SIGNATURE") then
                     if (type(k) ~= "string" and type(k) ~= "number") or #keys >= 30000
                         or (type(k)=="string" and #k>1024) then error("invalid key") end
                     keys[#keys+1] = k

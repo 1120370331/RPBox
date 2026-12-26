@@ -59,8 +59,7 @@ func TestGuardModerationDistribution(t *testing.T) {
 	}
 	id := fmt.Sprint(item.ID)
 	download := "/items/" + id + "/download"
-	receipt := map[string]string{"pairing": strings.Repeat("b", 128)}
-	req("POST", download, m, receipt, 404)
+	req("POST", download, m, nil, 404)
 	req("GET", "/moderator/review/items", a, nil, 403)
 	queue := req("GET", "/moderator/review/items", m, nil, 200)
 	if !strings.Contains(queue, codeHash(oldPlayerExport)) || !strings.Contains(queue, "scanned_at") {
@@ -84,9 +83,13 @@ func TestGuardModerationDistribution(t *testing.T) {
 		}
 		return envelope.Data.Code
 	}
-	x, y := get(receipt), get(receipt)
-	if _, err := trp3.ParseExport(x); err != nil || x == y || get(nil) != oldPlayerExport {
+	x := get(nil)
+	if _, err := trp3.ParseExport(x); err != nil || x == oldPlayerExport || x != get(map[string]string{"pairing": strings.Repeat("b", 128)}) {
 		t.Fatalf("bad issue %q %v", x, err)
+	}
+	var unchanged model.Item
+	if err := db.First(&unchanged, item.ID).Error; err != nil || unchanged.ImportCode != oldPlayerExport {
+		t.Fatal("issuer modified the author's source")
 	}
 	risky := strings.Replace(oldPlayerExport, "^SBA", "^SUS^T^SSC^Suse^t^SSC^T^Suse^T^SST^T^S1^T^St^Slist^Se^T^N1^T^Sid^Srun_workflow^Sargs^T^N1^So^N2^Suse^t^t^t^t^t^t^t^SBA", 1)
 	req("PUT", "/items/"+id, a, map[string]any{"import_code": risky}, 200)
@@ -94,7 +97,7 @@ func TestGuardModerationDistribution(t *testing.T) {
 	if !strings.Contains(queue, "工作流无条件递归") {
 		t.Fatal(queue)
 	}
-	if get(nil) != oldPlayerExport {
+	if get(nil) != x {
 		t.Fatal("pending leaked")
 	}
 	var edit model.ItemPendingEdit
@@ -104,7 +107,7 @@ func TestGuardModerationDistribution(t *testing.T) {
 	decision := fmt.Sprintf("/moderator/review/item-edits/%d", edit.ID)
 	req("POST", decision, m, map[string]string{"action": "approve"}, 409)
 	req("POST", decision, m, map[string]string{"action": "approve", "scan_hash": codeHash(risky)}, 200)
-	if get(receipt) != risky {
+	if get(nil) != risky {
 		t.Fatal("signed a high-risk release")
 	}
 }

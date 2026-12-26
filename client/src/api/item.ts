@@ -151,8 +151,8 @@ export function deleteItem(id: number) {
 }
 
 // 下载道具（获取导入代码）
-export function downloadItem(id: number, pairing?: string) {
-  return request.post<{code: number; data: {import_code: string}}>(`/items/${id}/download`, pairing ? {pairing} : undefined)
+export function downloadItem(id: number) {
+  return request.post<{code: number; data: {import_code: string}}>(`/items/${id}/download`)
 }
 
 // 评分
