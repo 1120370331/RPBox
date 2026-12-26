@@ -7,6 +7,7 @@ import { dialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { getPost } from '@/api/post'
 import { getItem, resolveApiUrl } from '@/api/item'
+import ItemGuardReport from './ItemGuardReport.vue'
 import { searchUsers, type UserMentionItem } from '@/api/user'
 import { getGuild } from '@/api/guild'
 import { buildNameStyle } from '@/utils/userNameStyle'
@@ -1763,6 +1764,7 @@ async function openPreview(type: 'post' | 'item' | 'guild', id: number) {
       }
       previewData.value = {
         ...item,
+        guard: pendingItems.value.find(row => row.id === id)?.guard,
         author_name: author?.username || item?.author_name,
         author_name_color: author?.name_color || item?.author_name_color,
         author_name_bold: author?.name_bold ?? item?.author_name_bold,
@@ -1816,7 +1818,7 @@ async function submitPreviewReview() {
     if (previewType.value === 'post') {
       await reviewPost(previewData.value.id, data)
     } else if (previewType.value === 'item') {
-      await reviewItem(previewData.value.id, data)
+      await reviewItem(previewData.value.id, { ...data, scan_hash: previewData.value.guard?.hash })
     } else {
       await reviewGuild(previewData.value.id, data)
     }
@@ -1866,12 +1868,15 @@ async function quickReviewCharacterCard(card: CharacterCardReviewItem, action: '
 
 // 快速审核（直接通过/拒绝）
 async function quickReview(type: 'post' | 'item' | 'guild', id: number, action: 'approve' | 'reject') {
+  const guard = type === 'item' ? pendingItems.value.find(row => row.id === id)?.guard : undefined
   const actionText = action === 'approve' ? '通过' : '拒绝'
   const typeText = type === 'post' ? '帖子' : type === 'item' ? '作品' : '公会'
 
   const confirmed = await dialog.confirm({
     title: `${actionText}${typeText}`,
-    message: `确定要${actionText}这个${typeText}吗？`,
+    message: guard && guard.status !== 'pass' && action === 'approve'
+      ? '该版本未通过自动威胁扫描。确定已人工复核并同意发布未认证版本吗？'
+      : `确定要${actionText}这个${typeText}吗？`,
     type: action === 'approve' ? 'success' : 'warning',
     confirmText: actionText,
     cancelText: '取消'
@@ -1885,7 +1890,7 @@ async function quickReview(type: 'post' | 'item' | 'guild', id: number, action: 
     if (type === 'post') {
       await reviewPost(id, data)
     } else if (type === 'item') {
-      await reviewItem(id, data)
+      await reviewItem(id, { ...data, scan_hash: guard?.hash })
     } else {
       await reviewGuild(id, data)
     }
@@ -1901,13 +1906,15 @@ async function quickReview(type: 'post' | 'item' | 'guild', id: number, action: 
 }
 
 async function quickReviewEdit(type: 'post' | 'item', id: number, action: 'approve' | 'reject') {
+  const guard = type === 'item' ? pendingItemEdits.value.find(row => row.id === id)?.guard : undefined
   const actionText = action === 'approve' ? '通过' : '拒绝'
   const typeText = type === 'post' ? '帖子编辑申请' : '道具编辑申请'
 
   const confirmed = await dialog.confirm({
     title: `${actionText}${typeText}`,
     message: action === 'approve'
-      ? `确定要${actionText}这个${typeText}吗？通过后会覆盖原内容。`
+      ? (guard && guard.status !== 'pass' ? '该版本未通过自动威胁扫描。确定已人工复核并用未认证版本覆盖原内容吗？'
+        : `确定要${actionText}这个${typeText}吗？通过后会覆盖原内容。`)
       : `确定要${actionText}这个${typeText}吗？`,
     type: action === 'approve' ? 'success' : 'warning',
     confirmText: actionText,
@@ -1923,7 +1930,7 @@ async function quickReviewEdit(type: 'post' | 'item', id: number, action: 'appro
       await reviewPostEdit(id, data)
       await loadPendingPostEdits()
     } else {
-      await reviewItemEdit(id, data)
+      await reviewItemEdit(id, { ...data, scan_hash: guard?.hash })
       await loadPendingItemEdits()
     }
     await loadStats()
@@ -1946,7 +1953,7 @@ async function submitReview() {
     if (reviewTarget.value.type === 'post') {
       await reviewPost(reviewTarget.value.id, data)
     } else if (reviewTarget.value.type === 'item') {
-      await reviewItem(reviewTarget.value.id, data)
+      await reviewItem(reviewTarget.value.id, { ...data, scan_hash: pendingItems.value.find(row => row.id === reviewTarget.value?.id)?.guard?.hash })
     } else {
       await reviewGuild(reviewTarget.value.id, data)
     }
@@ -3005,6 +3012,7 @@ function formatBanTime(dateStr: string | null) {
               </span>
               <span><i class="ri-time-line"></i> {{ formatDate(item.created_at) }}</span>
             </div>
+            <ItemGuardReport :report="item.guard" />
             <div class="item-actions">
               <button class="btn-approve" @click="quickReview('item', item.id, 'approve')">
                 <i class="ri-checkbox-circle-line"></i> 通过
@@ -3154,6 +3162,7 @@ function formatBanTime(dateStr: string | null) {
               <div class="edit-review-label">编辑后描述预览</div>
               <p>{{ formatEditPreview(edit.description) }}</p>
             </div>
+            <ItemGuardReport :report="edit.guard" />
             <div class="item-actions">
               <button class="btn-approve" @click="quickReviewEdit('item', edit.id, 'approve')">
                 <i class="ri-checkbox-circle-line"></i> 通过并覆盖
@@ -5112,6 +5121,7 @@ function formatBanTime(dateStr: string | null) {
 
               <!-- 作品预览 -->
               <template v-else-if="previewType === 'item'">
+                <ItemGuardReport :report="previewData.guard" />
                 <!-- 权限警告横幅 -->
                 <div v-if="previewData.requires_permission" class="permission-warning-banner">
                   <i class="ri-shield-keyhole-line"></i>

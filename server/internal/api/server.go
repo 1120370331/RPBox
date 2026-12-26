@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"log"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 )
 
 type Server struct {
+	itemKey              ed25519.PrivateKey
 	cfg                  *config.Config
 	router               *gin.Engine
 	trafficGuard         *middleware.TrafficGuard
@@ -119,6 +121,7 @@ func NewServer(cfg *config.Config) *Server {
 	}
 
 	s := &Server{
+		itemKey:             itemSigningKey(),
 		cfg:                 cfg,
 		router:              router,
 		trafficGuard:        guard,

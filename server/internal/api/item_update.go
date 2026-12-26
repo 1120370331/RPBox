@@ -347,7 +347,7 @@ func (s *Server) itemUpdateAction(c *gin.Context, submit bool) {
 				return err
 			}
 		}
-		if err := persistItemEdit(tx, &edit); err != nil {
+		if err := persistItemEdit(tx, &edit, item.Type); err != nil {
 			return err
 		}
 		now := time.Now()

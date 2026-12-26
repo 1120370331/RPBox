@@ -23,6 +23,7 @@ import { useEmoteStore } from '@/stores/emote'
 import { createContentReport, createUserBlock, type ReportTargetType } from '@/api/safety'
 import CollectionBanner from '@/components/CollectionBanner.vue'
 import { sharePublicSitePath } from '@/utils/desktopDeepLink'
+import { itemPairCommand, itemPairing } from '@shared/utils/itemPairing'
 
 const route = useRoute()
 const router = useRouter()
@@ -52,6 +53,7 @@ const replyingTo = ref<ItemComment | null>(null)
 const replyContent = ref('')
 const replyImageURL = ref('')
 const showImportCode = ref(false)
+const distribution = ref<{id:number; code:string} | null>(null)
 const isLiked = ref(false)
 const isFavorited = ref(false)
 const isFollowed = ref(false)
@@ -320,12 +322,35 @@ watch(() => route.query.comment, () => {
   scrollToCommentFromRoute()
 })
 
+async function copyPairCommand() {
+  try {
+    await navigator.clipboard.writeText(itemPairCommand(currentUserId.value))
+    toast.success('配对命令已复制。请粘贴到装有 RPBox 插件的游戏聊天框执行一次，请勿转发。')
+  } catch {
+    toast.error('未能复制配对命令，请检查登录状态和剪贴板权限')
+  }
+}
+
+async function distributionCode() {
+  const current = item.value
+  if (!current?.import_code) return ''
+  if (isPreview.value) return current.import_code
+  let code = current.import_code
+  try {
+    const res = await downloadItem(current.id, await itemPairing(currentUserId.value))
+    if (res.code === 0 && res.data.import_code) code = res.data.import_code
+  } catch {
+    // Preserve the original unsigned export when the service is unavailable.
+  }
+  if (item.value?.id !== current.id || Number(route.params.id) !== current.id) return ''
+  distribution.value = {id:current.id,code}
+  return code
+}
+
 // 下载道具
 async function handleDownload() {
   try {
-    const id = Number(route.params.id)
-    const res: any = await downloadItem(id)
-    if (res.code === 0) {
+    if (await distributionCode()) {
       showImportCode.value = true
     }
   } catch (error) {
@@ -411,21 +436,16 @@ async function copyImportCode() {
   if (!item.value?.import_code) return
 
   try {
-    // 调用下载API记录下载（每用户每道具最多贡献1次）
-    const id = Number(route.params.id)
-    await downloadItem(id)
-
-    // 复制到剪贴板
-    navigator.clipboard.writeText(item.value.import_code)
+    const code = await distributionCode()
+    if (!code) return
+    await navigator.clipboard.writeText(code)
     toast.success(t('market.detail.messages.codeCopied'))
 
     // 更新本地下载数（如果是首次下载，后端会+1）
-    loadItemDetail()
+    if (!isPreview.value) void loadItemDetail()
   } catch (error) {
-    console.error('复制失败:', error)
-    // 即使API调用失败，仍然复制到剪贴板
-    navigator.clipboard.writeText(item.value.import_code)
-    toast.success(t('market.detail.messages.codeCopied'))
+    toast.error('复制失败，请使用查看导入代码手动复制')
+    return
   }
 
   // 显示导入教程弹窗（如果用户没有选择不再提示）
@@ -934,6 +954,9 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
         </div>
 
         <div class="secondary-actions" v-if="!isArtwork">
+          <button v-if="!isPreview && (item?.type === 'item' || item?.type === 'game')" class="download-btn" @click="copyPairCommand">
+            <i class="ri-shield-keyhole-line"></i> 复制插件配对命令
+          </button>
           <button class="download-btn" @click="handleDownload">
             <i class="ri-eye-line"></i> {{ t('market.detail.actions.viewImportCode') }}
           </button>
@@ -957,7 +980,7 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
             </button>
           </div>
           <textarea
-            :value="item?.import_code"
+            :value="distribution && distribution.id === item?.id ? distribution.code : item?.import_code"
             readonly
             class="import-code-textarea"
             rows="8"
@@ -1687,6 +1710,8 @@ async function handleBlockCommentAuthor(comment: ItemComment) {
 }
 
 .secondary-actions {
+  display: flex;
+  gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 0;
 }

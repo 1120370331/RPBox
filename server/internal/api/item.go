@@ -482,8 +482,10 @@ func (s *Server) createItem(c *gin.Context) {
 	}
 
 	// 设置审核状态：版主/管理员自动通过，普通用户需要审核
+	report := scanPlayerCode(item.Type, item.ImportCode, "")
+	item.GuardReport = report.Stored()
 	// 草稿状态不需要审核
-	isModerator := checkModerator(userID)
+	isModerator := checkModerator(userID) && (report == nil || report.Status == "pass")
 	if req.Status == "published" {
 		if isModerator {
 			item.Status = "published"
@@ -704,7 +706,8 @@ func pendingFromItem(item model.Item) model.ItemPendingEdit {
 	}
 }
 
-func persistItemEdit(tx *gorm.DB, edit *model.ItemPendingEdit) error {
+func persistItemEdit(tx *gorm.DB, edit *model.ItemPendingEdit, kind string) error {
+	edit.GuardReport = scanPlayerCode(kind, edit.ImportCode, edit.GuardReport).Stored()
 	if edit.ID != 0 {
 		return tx.Save(edit).Error
 	}
@@ -814,6 +817,10 @@ func (s *Server) updateItem(c *gin.Context) {
 			}
 		}
 	}
+	report := scanPlayerCode(item.Type, code, item.GuardReport)
+	if report != nil && report.Status != "pass" && (!wasPublished || code != item.ImportCode) {
+		isModerator = false
+	}
 	if item.Status == "published" && item.ReviewStatus == "approved" && !isModerator {
 		// 创建或更新待审核编辑记录
 		var pendingEdit model.ItemPendingEdit
@@ -874,7 +881,10 @@ func (s *Server) updateItem(c *gin.Context) {
 			pendingEdit.ReviewComment = ""
 			pendingEdit.ReviewedAt = nil
 
-			return persistItemEdit(tx, &pendingEdit)
+			if pendingEdit.ImportCode == code {
+				pendingEdit.GuardReport = report.Stored()
+			}
+			return persistItemEdit(tx, &pendingEdit, item.Type)
 		})
 		if err != nil {
 			c.JSON(500, gin.H{"error": "保存道具更新失败"})
@@ -903,6 +913,7 @@ func (s *Server) updateItem(c *gin.Context) {
 	}
 
 	// 版主/管理员或未发布道具：直接修改
+	item.GuardReport = report.Stored()
 	if req.Name != "" {
 		item.Name = req.Name
 	}
@@ -1063,6 +1074,18 @@ func (s *Server) downloadItem(c *gin.Context) {
 		return
 	}
 
+	if userID != item.AuthorID && (item.Status != "published" || item.ReviewStatus != "approved" ||
+		!item.IsPublic || isContentHidden(userID, reportTargetItem, item.ID) || isUserBlocked(userID, item.AuthorID)) {
+		c.JSON(404, gin.H{"error": "道具不存在"})
+		return
+	}
+	var req struct {
+		Pairing string `json:"pairing"`
+	}
+	if c.Request.ContentLength != 0 && (c.Request.ContentLength > 2048 || c.ShouldBindJSON(&req) != nil) {
+		c.JSON(400, gin.H{"error": "领取参数无效"})
+		return
+	}
 	// 检查用户是否已经下载过（每用户每道具最多贡献1次下载量）
 	var existingDownload model.ItemDownload
 	err := database.DB.Where("item_id = ? AND user_id = ?", item.ID, userID).First(&existingDownload).Error
@@ -1095,7 +1118,7 @@ func (s *Server) downloadItem(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0,
 		"data": gin.H{
-			"import_code": item.ImportCode,
+			"import_code": s.itemDistributionCode(item, req.Pairing),
 		},
 	})
 }

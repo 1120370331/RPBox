@@ -86,6 +86,20 @@ jobs:
               done
             fi
 
+            # Keep this private key on the server, outside the checkout and web roots.
+            key_dir="$HOME/.config/rpbox"
+            key_file="$key_dir/item-signing-v1.pem"
+            mkdir -p "$key_dir"
+            chmod 700 "$key_dir"
+            if [ ! -e "$key_file" ]; then
+              tmp_key="$(mktemp "$key_dir/.item-signing.XXXXXX")"
+              openssl genpkey -algorithm ED25519 -out "$tmp_key"
+              ln "$tmp_key" "$key_file"
+              rm -f "$tmp_key"
+            fi
+            chmod 600 "$key_file"
+            openssl pkey -in "$key_file" -check -noout
+
             # 写入生产后端运行时密钥。文件不进仓库，config.Load 会在启动时读取。
             tmp_env="$(mktemp)"
             cat > "$tmp_env" <<'RPBOX_ENV'
@@ -95,6 +109,7 @@ jobs:
             mkdir -p server
             sed -e 's/^[[:space:]]*//' "$tmp_env" | grep -v -E '^[A-Z0-9_]+=$' > server/.env || true
             chmod 600 server/.env
+            printf 'RPBOX_ITEM_SIGNING_KEY_FILE=%s\n' "$key_file" >> server/.env
             rm -f "$tmp_env"
 
             cd server

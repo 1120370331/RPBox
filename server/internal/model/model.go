@@ -391,6 +391,7 @@ type StoryGuild struct {
 
 // Item TRP3道具
 type Item struct {
+	GuardReport           string     `gorm:"type:text" json:"-"`
 	ID                    uint       `gorm:"primarykey" json:"id"`
 	AuthorID              uint       `gorm:"index;not null" json:"author_id"`
 	Name                  string     `gorm:"size:256;not null" json:"name"`
@@ -499,6 +500,7 @@ type ItemDownload struct {
 
 // ItemPendingEdit 道具待审核编辑
 type ItemPendingEdit struct {
+	GuardReport        string     `gorm:"type:text" json:"-"`
 	AutoUpdateBaseHash string     `gorm:"size:64" json:"-"`
 	ID                 uint       `gorm:"primarykey" json:"id"`
 	ItemID             uint       `gorm:"uniqueIndex;not null" json:"item_id"` // 每个道具只能有一个待审核编辑

@@ -24,6 +24,7 @@ type AddonVersionInfo struct {
 type AddonManifest struct {
 	Name           string             `json:"name"`
 	Latest         string             `json:"latest"`
+	LatestBeta     string             `json:"latestBeta,omitempty"`
 	LatestByFlavor map[string]string  `json:"latestByFlavor,omitempty"`
 	Versions       []AddonVersionInfo `json:"versions"`
 }
@@ -68,6 +69,21 @@ func (s *Server) loadManifest() (*AddonManifest, error) {
 	return &manifest, nil
 }
 
+// Only explicitly opted-in clients get the dual-flavor beta build.
+func (manifest *AddonManifest) selectChannel(channel string) {
+	if channel != "beta" || manifest.LatestBeta == "" {
+		return
+	}
+	if newer, ok := compareVersions(manifest.LatestBeta, manifest.Latest); !ok || newer <= 0 {
+		return
+	}
+	manifest.Latest = manifest.LatestBeta
+	if manifest.LatestByFlavor == nil {
+		manifest.LatestByFlavor = map[string]string{}
+	}
+	manifest.LatestByFlavor["_forever_"] = manifest.LatestBeta
+}
+
 // getAddonManifest 获取完整版本清单
 func (s *Server) getAddonManifest(c *gin.Context) {
 	manifest, err := s.loadManifest()
@@ -76,6 +92,7 @@ func (s *Server) getAddonManifest(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to load manifest: %v", err)})
 		return
 	}
+	manifest.selectChannel(c.Query("channel"))
 	c.JSON(http.StatusOK, manifest)
 }
 
@@ -87,6 +104,7 @@ func (s *Server) getAddonLatest(c *gin.Context) {
 		return
 	}
 
+	manifest.selectChannel(c.Query("channel"))
 	version := manifest.Latest
 	switch c.Query("flavor") {
 	case "", "_retail_":

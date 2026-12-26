@@ -18,7 +18,7 @@ func TestAddonLatestKeepsRetailAndForeverChannelsSeparate(t *testing.T) {
 	if err := os.MkdirAll(directory, 0755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"RPBox_Addon","latest":"1.0.14","latestByFlavor":{"_forever_":"1.0.15-beta.1"},"versions":[]}`
+	manifest := `{"name":"RPBox_Addon","latest":"1.0.14","latestBeta":"1.0.16-beta.1","latestByFlavor":{"_forever_":"1.0.15-beta.1"},"versions":[]}`
 	if err := os.WriteFile(filepath.Join(directory, "manifest.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +35,8 @@ func TestAddonLatestKeepsRetailAndForeverChannelsSeparate(t *testing.T) {
 		{"", http.StatusOK, "1.0.14"},
 		{"?flavor=_retail_", http.StatusOK, "1.0.14"},
 		{"?flavor=_forever_", http.StatusOK, "1.0.15-beta.1"},
+		{"?flavor=_forever_&channel=beta", http.StatusOK, "1.0.16-beta.1"},
+		{"?flavor=_retail_&channel=beta", http.StatusOK, "1.0.16-beta.1"},
 		{"?flavor=_classic_era_", http.StatusBadRequest, ""},
 	} {
 		response := httptest.NewRecorder()

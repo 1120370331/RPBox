@@ -131,7 +131,7 @@ jobs:
           })
 
           if "-beta." in version:
-            manifest.setdefault("latestByFlavor", {})["_forever_"] = version
+            manifest["latestBeta"] = version
           else:
             manifest["latest"] = version
             with open("addon/RPBox_Addon/RPBox_Addon.toc", "r", encoding="utf-8") as toc:
@@ -189,7 +189,7 @@ jobs:
 
           # 验证 manifest.json 版本正确
           if [[ "$VERSION" == *-beta.* ]]; then
-            REMOTE_VERSION=$(ssh -p 2233 ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} "cat $REMOTE_PATH/manifest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latestByFlavor", {}).get("_forever_", ""))')
+            REMOTE_VERSION=$(ssh -p 2233 ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} "cat $REMOTE_PATH/manifest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latestBeta", ""))')
           else
             REMOTE_VERSION=$(ssh -p 2233 ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} "cat $REMOTE_PATH/manifest.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("latest", ""))')
           fi

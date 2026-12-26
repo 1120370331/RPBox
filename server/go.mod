@@ -2,7 +2,10 @@ module github.com/rpbox/server
 
 go 1.25.13
 
+replace github.com/rpbox/guard => ../addon
+
 require (
+	github.com/rpbox/guard v0.0.0
 	github.com/alicebob/miniredis/v2 v2.36.1
 	github.com/aliyun/aliyun-oss-go-sdk v3.0.2+incompatible
 	github.com/dchest/captcha v1.1.0

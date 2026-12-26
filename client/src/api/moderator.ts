@@ -29,6 +29,7 @@ export interface ModeratorStats {
 }
 
 export interface ReviewRequest {
+  scan_hash?: string
   action: 'approve' | 'reject'
   comment?: string
 }
@@ -132,7 +133,16 @@ export interface PostEditReviewItem {
   original_title?: string
 }
 
+export interface ItemGuardReport {
+  hash: string
+  rules: string
+  status: 'pass' | 'high' | 'error' | 'review'
+  scanned_at: string
+  findings?: { title: string; body: string }[]
+}
+
 export interface ItemEditReviewItem {
+  guard?: ItemGuardReport
   id: number
   item_id: number
   author_id: number

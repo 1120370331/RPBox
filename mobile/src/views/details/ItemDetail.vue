@@ -11,7 +11,8 @@ import SafetyReportSheet from '@/components/SafetyReportSheet.vue'
 import UserLevelBadge from '@/components/UserLevelBadge.vue'
 import { ensureEmoteMapLoaded, renderTextWithEmotes } from '@/utils/emote'
 import { handleJumpLinkClick, sanitizeJumpLinks } from '@/utils/jumpLink'
-import { shareRouteLink, shareTextFile } from '@/utils/mobileShare'
+import { shareRouteLink, shareTextFile, copyTextToClipboard } from '@/utils/mobileShare'
+import { itemPairCommand, itemPairing } from '@shared/utils/itemPairing'
 import { sanitizeRichHtml } from '@/utils/sanitizeHtml'
 import { createContentReport, createUserBlock, type ReportTargetType } from '@/api/safety'
 import { useUserStore } from '@shared/stores/user'
@@ -258,13 +259,12 @@ function buildSharedItemFilename() {
   return `${safeName || 'RPBox Item'}.txt`
 }
 
-async function recordItemDownload() {
-  if (!item.value?.id) return
+async function copyPairCommand() {
   try {
-    await downloadItem(item.value.id)
-    await loadItemDetail()
-  } catch (error) {
-    console.error('Failed to record item download', error)
+    await copyTextToClipboard(itemPairCommand(userStore.user?.id))
+    toast.success('配对命令已复制。请在游戏聊天框执行一次，请勿转发。')
+  } catch {
+    toast.error('配对命令复制失败')
   }
 }
 
@@ -307,15 +307,19 @@ async function shareImportCodeFile() {
   }
 
   try {
+    const id = item.value?.id
+    if (!id) return
+    const result = await downloadItem(id, await itemPairing(userStore.user?.id)).catch(() => null)
+    if (item.value?.id !== id) return
     await shareTextFile({
       filename: buildSharedItemFilename(),
-      content: exportableImportCode.value,
+      content: result?.import_code || exportableImportCode.value,
       title: item.value?.name || 'RPBox Item',
       text: item.value?.name || '',
       dialogTitle: item.value?.name || 'RPBox Item',
     })
     toast.success(t('market.shareImportCodeSuccess'))
-    void recordItemDownload()
+    void loadItemDetail()
   } catch (error) {
     console.error('Failed to share import code file', error)
     toast.error(t('market.shareImportCodeFailed'))
@@ -572,6 +576,9 @@ onMounted(async () => {
           </button>
         </section>
 
+        <section v-if="item?.type === 'item' || item?.type === 'game'" class="share-row">
+          <button class="share-btn" @click="copyPairCommand"><i class="ri-shield-keyhole-line" /> 复制插件配对命令</button>
+        </section>
         <section v-if="canUseSafetyActions" class="safety-row">
           <button class="share-btn" @click="openItemReport">
             <i class="ri-alarm-warning-line" /> 举报内容

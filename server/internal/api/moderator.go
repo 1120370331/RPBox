@@ -13,6 +13,7 @@ import (
 	"github.com/rpbox/server/internal/database"
 	"github.com/rpbox/server/internal/model"
 	"github.com/rpbox/server/internal/service"
+	"github.com/rpbox/server/internal/trp3"
 	"github.com/rpbox/server/pkg/validator"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -53,8 +54,9 @@ func logAdminAction(c *gin.Context, actionType, targetType string, targetID uint
 
 // ReviewRequest 审核请求
 type ReviewRequest struct {
-	Action  string `json:"action" binding:"required"` // approve|reject
-	Comment string `json:"comment"`                   // 审核意见
+	ScanHash string `json:"scan_hash"`
+	Action   string `json:"action" binding:"required"` // approve|reject
+	Comment  string `json:"comment"`                   // 审核意见
 }
 
 var errStalePostEditReview = errors.New("stale post edit review")
@@ -423,9 +425,10 @@ func (s *Server) listPendingItems(c *gin.Context) {
 
 	type ItemWithAuthor struct {
 		model.Item
-		AuthorName      string `json:"author_name"`
-		AuthorNameColor string `json:"author_name_color"`
-		AuthorNameBold  bool   `json:"author_name_bold"`
+		Guard           *trp3.Report `json:"guard,omitempty"`
+		AuthorName      string       `json:"author_name"`
+		AuthorNameColor string       `json:"author_name_color"`
+		AuthorNameBold  bool         `json:"author_name_bold"`
 	}
 	result := make([]ItemWithAuthor, len(items))
 	for i, item := range items {
@@ -435,6 +438,7 @@ func (s *Server) listPendingItems(c *gin.Context) {
 		item.PreviewImage = buildItemPreviewURL(item, strings.TrimSpace(item.PreviewImage) != "")
 		result[i] = ItemWithAuthor{
 			Item:            item,
+			Guard:           scanPlayerCode(item.Type, item.ImportCode, item.GuardReport),
 			AuthorName:      author.Username,
 			AuthorNameColor: nameColor,
 			AuthorNameBold:  nameBold,
@@ -462,6 +466,12 @@ func (s *Server) reviewItem(c *gin.Context) {
 	}
 
 	now := time.Now()
+	report := scanPlayerCode(item.Type, item.ImportCode, item.GuardReport)
+	if checkReview(report, req) != nil {
+		c.JSON(409, gin.H{"error": errStaleGuard.Error()})
+		return
+	}
+	item.GuardReport = report.Stored()
 	item.ReviewerID = &userID
 	item.ReviewComment = req.Comment
 	item.ReviewedAt = &now
@@ -478,8 +488,13 @@ func (s *Server) reviewItem(c *gin.Context) {
 	}
 
 	if err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&item).Error; err != nil {
-			return err
+		write := tx.Model(&item).Where("review_status = ? AND import_code = ?", "pending", item.ImportCode).
+			Select("review_status", "status", "reviewer_id", "review_comment", "reviewed_at", "guard_report").Updates(&item)
+		if write.Error != nil {
+			return write.Error
+		}
+		if write.RowsAffected != 1 {
+			return errStaleGuard
 		}
 		if req.Action == "approve" {
 			if _, err := service.AwardActivityReward(tx, item.AuthorID, "item_publish", fmt.Sprintf("item:%d", item.ID), 0, service.ItemPublishExperience); err != nil {
@@ -488,6 +503,10 @@ func (s *Server) reviewItem(c *gin.Context) {
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, errStaleGuard) {
+			c.JSON(409, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "审核失败"})
 		return
 	}
@@ -1099,10 +1118,11 @@ func (s *Server) listPendingItemEdits(c *gin.Context) {
 	// 获取原道具和作者信息
 	type EditWithInfo struct {
 		model.ItemPendingEdit
-		AuthorName      string `json:"author_name"`
-		AuthorNameColor string `json:"author_name_color"`
-		AuthorNameBold  bool   `json:"author_name_bold"`
-		OriginalName    string `json:"original_name"`
+		Guard           *trp3.Report `json:"guard,omitempty"`
+		AuthorName      string       `json:"author_name"`
+		AuthorNameColor string       `json:"author_name_color"`
+		AuthorNameBold  bool         `json:"author_name_bold"`
+		OriginalName    string       `json:"original_name"`
 	}
 
 	result := make([]EditWithInfo, len(edits))
@@ -1111,9 +1131,10 @@ func (s *Server) listPendingItemEdits(c *gin.Context) {
 		database.DB.First(&user, edit.AuthorID)
 		nameColor, nameBold := userDisplayStyle(user)
 		var item model.Item
-		database.DB.Select("name").First(&item, edit.ItemID)
+		database.DB.Select("name", "type").First(&item, edit.ItemID)
 		result[i] = EditWithInfo{
 			ItemPendingEdit: edit,
+			Guard:           scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport),
 			AuthorName:      user.Username,
 			AuthorNameColor: nameColor,
 			AuthorNameBold:  nameBold,
@@ -1160,12 +1181,17 @@ func (s *Server) reviewItemEdit(c *gin.Context) {
 			edit.ReviewStatus = "rejected"
 			return tx.Save(&edit).Error
 		}
+		report := scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport)
+		if edit.ReviewStatus != "pending" || checkReview(report, req) != nil {
+			return errStaleGuard
+		}
+		item.GuardReport = report.Stored()
 		if edit.AutoUpdateBaseHash != "" {
 			if item.Status != "published" || item.ReviewStatus != "approved" || codeHash(item.ImportCode) != edit.AutoUpdateBaseHash {
 				return errUnavailable
 			}
 			item.ImportCode = edit.ImportCode
-			if err := tx.Model(&item).Update("import_code", item.ImportCode).Error; err != nil {
+			if err := tx.Model(&item).Updates(map[string]any{"import_code": item.ImportCode, "guard_report": item.GuardReport}).Error; err != nil {
 				return err
 			}
 		} else {
@@ -1189,6 +1215,8 @@ func (s *Server) reviewItemEdit(c *gin.Context) {
 		return tx.Delete(&edit).Error
 	})
 	switch {
+	case errors.Is(err, errStaleGuard):
+		c.JSON(409, gin.H{"error": err.Error()})
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(404, gin.H{"error": "道具或编辑记录不存在"})
 	case errors.Is(err, errUnavailable):

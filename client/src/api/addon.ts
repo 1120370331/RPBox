@@ -1,4 +1,7 @@
 import request from './request'
+import { version as clientVersion } from '../../package.json'
+
+const addonChannel = clientVersion.includes('-') ? 'beta' : 'stable'
 
 export interface AddonVersionInfo {
   version: string
@@ -49,11 +52,11 @@ export interface TRP3LatestResponse {
 }
 
 export async function getAddonManifest(): Promise<AddonManifest> {
-  return request.get<AddonManifest>('/addon/manifest')
+  return request.get<AddonManifest>(`/addon/manifest?channel=${addonChannel}`)
 }
 
 export async function getAddonLatest(flavor = ''): Promise<AddonLatestResponse> {
-  return request.get<AddonLatestResponse>(`/addon/latest?flavor=${encodeURIComponent(flavor)}`)
+  return request.get<AddonLatestResponse>(`/addon/latest?flavor=${encodeURIComponent(flavor)}&channel=${addonChannel}`)
 }
 
 export async function getTRP3Latest(flavor = ''): Promise<TRP3LatestResponse> {
