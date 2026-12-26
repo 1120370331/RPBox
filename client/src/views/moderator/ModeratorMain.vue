@@ -1875,7 +1875,7 @@ async function quickReview(type: 'post' | 'item' | 'guild', id: number, action: 
   const confirmed = await dialog.confirm({
     title: `${actionText}${typeText}`,
     message: guard && guard.status !== 'pass' && action === 'approve'
-      ? '该版本未通过自动威胁扫描。确定已人工复核并同意发布未认证版本吗？'
+      ? '该版本未通过自动威胁扫描。确定已人工复核并同意发布吗？'
       : `确定要${actionText}这个${typeText}吗？`,
     type: action === 'approve' ? 'success' : 'warning',
     confirmText: actionText,
@@ -1913,7 +1913,7 @@ async function quickReviewEdit(type: 'post' | 'item', id: number, action: 'appro
   const confirmed = await dialog.confirm({
     title: `${actionText}${typeText}`,
     message: action === 'approve'
-      ? (guard && guard.status !== 'pass' ? '该版本未通过自动威胁扫描。确定已人工复核并用未认证版本覆盖原内容吗？'
+      ? (guard && guard.status !== 'pass' ? '该版本未通过自动威胁扫描。确定已人工复核并使用此版本覆盖原内容吗？'
         : `确定要${actionText}这个${typeText}吗？通过后会覆盖原内容。`)
       : `确定要${actionText}这个${typeText}吗？`,
     type: action === 'approve' ? 'success' : 'warning',

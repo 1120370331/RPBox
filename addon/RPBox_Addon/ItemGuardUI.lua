@@ -131,11 +131,10 @@ local function makeDialog()
     f.status = label(f, 86, 72, 445)
     f.author = label(f, 23, 103, 340)
     label(f, 366, 103, 175):SetText(red .. "可伪造，未经核实|r")
-    f.signature = label(f, 23, 127, 510)
-    rule(f, 154)
-    f.summary = label(f, 23, 167, 510, "GameFontNormal")
+    rule(f, 130)
+    f.summary = label(f, 23, 143, 510, "GameFontNormal")
     local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 24, -194)
+    scroll:SetPoint("TOPLEFT", 24, -170)
     scroll:SetPoint("BOTTOMRIGHT", -46, 100)
     local body = CreateFrame("Frame", nil, scroll)
     body:SetSize(480, 1)
@@ -179,23 +178,6 @@ function Guard:ShowReport(item)
     f.status:SetText(item.kept and green .. "手动标记安全|r  ·  " .. red .. status .. "仍存在|r"
         or red .. status .. "  ·  已隔离，本次未执行|r")
     f.author:SetText("制作人  " .. item.author .. (item.maker and "    制造者  " .. item.maker or ""))
-    local function setSignature(verified, state)
-        if f.item ~= item then return end
-        if verified then
-            f.signature:SetText(green .. "RPBox 签名已认证|r    " .. gray .. "仍需留意下方风险|r")
-        elseif state == "invalid" then
-            f.signature:SetText(red .. "RPBox 签名校验失败，内容可能已更改|r")
-        elseif state == "checking" then
-            f.signature:SetText(gray .. "正在校验 RPBox 来源…|r")
-        else
-            f.signature:SetText(gray .. "RPBox 签名未认证（可选，不影响使用）|r")
-        end
-    end
-    if ns.VerifyItemSignature then
-        setSignature(ns.VerifyItemSignature(item.id, item.class, setSignature))
-    else
-        setSignature(false)
-    end
     f.summary:SetText(("扫描发现 %d 项风险"):format(#item.scan.risks))
     local parts = {}
     for i, risk in ipairs(item.scan.risks) do

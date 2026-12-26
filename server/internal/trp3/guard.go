@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -18,29 +17,46 @@ import (
 	"github.com/yuin/gopher-lua/parse"
 )
 
-const signatureField = "RPBOX_SIGNATURE"
-
 // Finding contains human-readable diagnostics, never executable source.
 type Finding struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
 }
 
-// Report is stored privately. Only moderator endpoints expose it.
-type Report struct {
+type scanResult struct {
 	Hash      string    `json:"hash"`
 	Rules     string    `json:"rules"`
 	Status    string    `json:"status"`
 	Findings  []Finding `json:"findings"`
 	ScannedAt time.Time `json:"scanned_at"`
-	Digest    string    `json:"digest,omitempty"`
 }
 
-var ruleID = fmt.Sprintf("4.1-%x", sha256.Sum256([]byte(rules.Lua+rules.Scan+rules.Canonical)))[:16]
+// Report is the moderator view. The raw signature stays in the private DB column.
+type Report struct {
+	scanResult
+	Verified  bool `json:"signature_verified"`
+	signature []byte
+}
+
+type storedReport struct {
+	scanResult
+	Signature []byte `json:"signature,omitempty"`
+}
+
+func (r scanResult) message() []byte {
+	// Only the fixed scanResult schema is signed, never a client-provided object.
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil
+	}
+	return append([]byte("RPBox/guard-report/v1\x00"), b...)
+}
+
+var ruleID = fmt.Sprintf("4.3-%x", sha256.Sum256([]byte(rules.Lua+rules.Scan+inspectClasses)))[:16]
 var slots = make(chan struct{}, 3)
 var compiled = sync.OnceValues(func() ([]*lua.FunctionProto, error) {
 	var out []*lua.FunctionProto
-	for _, source := range []string{rules.Lua, rules.Scan, rules.Canonical, inspectClasses} {
+	for _, source := range []string{rules.Lua, rules.Scan, inspectClasses} {
 		tree, err := parse.Parse(strings.NewReader(source), "guard")
 		if err != nil {
 			return nil, err
@@ -85,11 +101,11 @@ function ns.inspect(id,root)
                 end
             end
         elseif #findings<16 then
-            findings[#findings+1]={title="子对象需要复核",body="包含未覆盖的对象类型，不能自动签发。"}
+            findings[#findings+1]={title="子对象需要复核",body="包含自动扫描未覆盖的对象类型，请人工检查。"}
         end
     end
-    if #findings>0 then return high and "high" or "review", findings, "" end
-    return "pass",findings,ns.ItemCanonical(id,root)
+    if #findings>0 then return high and "high" or "review", findings end
+    return "pass",findings
 end
 `
 
@@ -200,12 +216,7 @@ func inspect(ctx context.Context, e *Export, report *Report) error {
 	if err != nil || decoder.raw != "" {
 		return errFormat
 	}
-	root, ok := object.(*lua.LTable)
-	if !ok || root.RawGetString("RPBOX_RECEIPT") != lua.LNil {
-		return errFormat
-	}
-	meta, ok := root.RawGetString("MD").(*lua.LTable)
-	if !ok || meta.RawGetString(signatureField) != lua.LNil {
+	if _, ok := object.(*lua.LTable); !ok {
 		return errFormat
 	}
 	protos, err := compiled()
@@ -231,29 +242,33 @@ func inspect(ctx context.Context, e *Export, report *Report) error {
 			return err
 		}
 	}
-	if err := L.CallByParam(lua.P{Fn: ns.RawGetString("inspect"), NRet: 3, Protect: true}, lua.LString(e.Root), object); err != nil {
+	if err := L.CallByParam(lua.P{Fn: ns.RawGetString("inspect"), NRet: 2, Protect: true}, lua.LString(e.Root), object); err != nil {
 		return err
 	}
-	report.Status = L.Get(-3).String()
-	findings := L.Get(-2).(*lua.LTable)
+	report.Status = L.Get(-2).String()
+	findings := L.Get(-1).(*lua.LTable)
 	for i := 1; i <= findings.Len(); i++ {
 		f := findings.RawGetInt(i).(*lua.LTable)
 		report.Findings = append(report.Findings, Finding{f.RawGetString("title").String(), f.RawGetString("body").String()})
 	}
-	if report.Status == "pass" {
-		report.Digest = fmt.Sprintf("%x", sha512.Sum512([]byte(L.Get(-1).String())))
-	}
 	return nil
 }
 
-// Scan reuses a report only for the identical player export and scanner build.
-func Scan(code, previous string) *Report {
+// Scan signs the internal review record, including the exact export's hash.
+// Unsigned, stale or altered snapshots are recomputed before they can be used.
+func Scan(code, previous string, key ed25519.PrivateKey) *Report {
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(code)))
-	var old Report
-	if previous != "" && json.Unmarshal([]byte(previous), &old) == nil && old.Hash == hash && old.Rules == ruleID && old.Status != "error" {
-		return &old
+	var public ed25519.PublicKey
+	if len(key) == ed25519.PrivateKeySize {
+		public = key.Public().(ed25519.PublicKey)
 	}
-	r := &Report{Hash: hash, Rules: ruleID, ScannedAt: time.Now().UTC(), Status: "error"}
+	var old storedReport
+	if public != nil && previous != "" && json.Unmarshal([]byte(previous), &old) == nil &&
+		old.Hash == hash && old.Rules == ruleID && old.Status != "error" &&
+		ed25519.Verify(public, old.message(), old.Signature) {
+		return &Report{scanResult: old.scanResult, Verified: true, signature: old.Signature}
+	}
+	r := &Report{scanResult: scanResult{Hash: hash, Rules: ruleID, ScannedAt: time.Now().UTC(), Status: "error"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	select {
@@ -268,7 +283,10 @@ func Scan(code, previous string) *Report {
 	}
 	if err != nil {
 		r.Status = "error"
-		r.Findings = []Finding{{"扫描未完成", "无法完整解析或扫描超时。请核对玩家导入代码，未完成扫描的版本不会签发。"}}
+		r.Findings = []Finding{{"扫描未完成", "无法完整解析或扫描超时，请核对玩家导入代码。"}}
+	} else if msg := r.message(); public != nil && msg != nil {
+		r.signature = ed25519.Sign(key, msg)
+		r.Verified = ed25519.Verify(public, msg, r.signature)
 	}
 	return r
 }
@@ -278,26 +296,9 @@ func (r *Report) Stored() string {
 	if r == nil {
 		return ""
 	}
-	b, err := json.Marshal(r)
+	b, err := json.Marshal(storedReport{scanResult: r.scanResult, Signature: r.signature})
 	if err != nil {
 		return ""
 	}
 	return string(b)
-}
-
-// Issue embeds the signed provenance in TRP3's normal class metadata. The
-// export tuple keeps its original shape and contains no recipient information.
-func (r *Report) Issue(key ed25519.PrivateKey, code string, item, author uint) (string, error) {
-	if len(key) != ed25519.PrivateKeySize || r == nil || r.Rules != ruleID || r.Status != "pass" || len(r.Digest) != 128 || r.Hash != fmt.Sprintf("%x", sha256.Sum256([]byte(code))) {
-		return "", errFormat
-	}
-	e, err := ParseExport(code)
-	if err != nil {
-		return "", err
-	}
-	payload := fmt.Sprintf("rpbox2:%d:%d:%s", item, author, r.Digest)
-	signature := fmt.Sprintf("%s:%x", payload, ed25519.Sign(key, []byte(payload)))
-	meta := tableWith(e.meta, map[string]string{"^S" + signatureField: "^S" + signature})
-	class := tableWith(e.class, map[string]string{"^SMD": meta})
-	return pack("^1" + tableWith(e.tuple, map[string]string{"^N3": class}) + "^^")
 }

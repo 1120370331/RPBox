@@ -482,7 +482,7 @@ func (s *Server) createItem(c *gin.Context) {
 	}
 
 	// 设置审核状态：版主/管理员自动通过，普通用户需要审核
-	report := scanPlayerCode(item.Type, item.ImportCode, "")
+	report := s.scanPlayerCode(item.Type, item.ImportCode, "")
 	item.GuardReport = report.Stored()
 	// 草稿状态不需要审核
 	isModerator := checkModerator(userID) && (report == nil || report.Status == "pass")
@@ -706,8 +706,8 @@ func pendingFromItem(item model.Item) model.ItemPendingEdit {
 	}
 }
 
-func persistItemEdit(tx *gorm.DB, edit *model.ItemPendingEdit, kind string) error {
-	edit.GuardReport = scanPlayerCode(kind, edit.ImportCode, edit.GuardReport).Stored()
+func (s *Server) persistItemEdit(tx *gorm.DB, edit *model.ItemPendingEdit, kind string) error {
+	edit.GuardReport = s.scanPlayerCode(kind, edit.ImportCode, edit.GuardReport).Stored()
 	if edit.ID != 0 {
 		return tx.Save(edit).Error
 	}
@@ -817,7 +817,7 @@ func (s *Server) updateItem(c *gin.Context) {
 			}
 		}
 	}
-	report := scanPlayerCode(item.Type, code, item.GuardReport)
+	report := s.scanPlayerCode(item.Type, code, item.GuardReport)
 	if report != nil && report.Status != "pass" && (!wasPublished || code != item.ImportCode) {
 		isModerator = false
 	}
@@ -884,7 +884,7 @@ func (s *Server) updateItem(c *gin.Context) {
 			if pendingEdit.ImportCode == code {
 				pendingEdit.GuardReport = report.Stored()
 			}
-			return persistItemEdit(tx, &pendingEdit, item.Type)
+			return s.persistItemEdit(tx, &pendingEdit, item.Type)
 		})
 		if err != nil {
 			c.JSON(500, gin.H{"error": "保存道具更新失败"})
@@ -1106,12 +1106,12 @@ func (s *Server) downloadItem(c *gin.Context) {
 			return
 		}
 	}
-	// 如果已下载过，不增加下载次数，但仍返回导入代码
+	// Return the author's exact export. Review metadata never enters a TRP3 item.
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0,
 		"data": gin.H{
-			"import_code": s.itemDistributionCode(item),
+			"import_code": item.ImportCode,
 		},
 	})
 }

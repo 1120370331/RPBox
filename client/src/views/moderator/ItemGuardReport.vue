@@ -15,11 +15,12 @@ const labels = {
     <header><strong>自动威胁扫描 · {{ labels[report.status] }}</strong>
       <small>规则 {{ report.rules }} · {{ new Date(report.scanned_at).toLocaleString() }}</small>
     </header>
+    <small v-if="report.signature_verified">后台扫描记录签名已核验</small>
     <div v-for="(finding, index) in report.findings" :key="index">
       <strong>{{ finding.title }}</strong>
       <p>{{ finding.body }}</p>
     </div>
-    <small v-if="report.status !== 'pass'">请复核后决定是否发布。此版本不会自动签发来源认证。</small>
+    <small v-if="report.status !== 'pass'">请人工复核导入代码后决定是否发布。</small>
   </section>
 </template>
 

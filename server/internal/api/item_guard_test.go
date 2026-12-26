@@ -14,7 +14,6 @@ import (
 
 	"github.com/rpbox/server/internal/model"
 	"github.com/rpbox/server/internal/testutil"
-	"github.com/rpbox/server/internal/trp3"
 )
 
 func TestGuardModerationDistribution(t *testing.T) {
@@ -47,7 +46,7 @@ func TestGuardModerationDistribution(t *testing.T) {
 		}
 		return res.Body.String()
 	}
-	req(http.MethodGet, "/item-signing", "", nil, 200)
+	req(http.MethodGet, "/item-signing", "", nil, 404)
 	payload := map[string]any{"name": "Oak", "type": "item", "status": "published", "import_code": oldPlayerExport}
 	created := req("POST", "/items", a, payload, 201)
 	if strings.Contains(created, "guard") || strings.Contains(created, "scanned_at") {
@@ -62,7 +61,8 @@ func TestGuardModerationDistribution(t *testing.T) {
 	req("POST", download, m, nil, 404)
 	req("GET", "/moderator/review/items", a, nil, 403)
 	queue := req("GET", "/moderator/review/items", m, nil, 200)
-	if !strings.Contains(queue, codeHash(oldPlayerExport)) || !strings.Contains(queue, "scanned_at") {
+	if !strings.Contains(queue, codeHash(oldPlayerExport)) || !strings.Contains(queue, "scanned_at") ||
+		!strings.Contains(queue, `"signature_verified":true`) || strings.Contains(queue, `"signature":`) {
 		t.Fatal(queue)
 	}
 	review := "/moderator/review/items/" + id
@@ -70,7 +70,7 @@ func TestGuardModerationDistribution(t *testing.T) {
 	req("POST", review, m, map[string]string{"action": "approve", "scan_hash": codeHash(oldPlayerExport)}, 200)
 	get := func(body any) string {
 		data := req("POST", download, a, body, 200)
-		if strings.Contains(data, "scanned_at") || strings.Contains(data, "guard") {
+		if strings.Contains(data, "scanned_at") || strings.Contains(data, "guard") || strings.Contains(data, "signature") {
 			t.Fatal("private report leaked")
 		}
 		var envelope struct {
@@ -84,12 +84,12 @@ func TestGuardModerationDistribution(t *testing.T) {
 		return envelope.Data.Code
 	}
 	x := get(nil)
-	if _, err := trp3.ParseExport(x); err != nil || x == oldPlayerExport || x != get(map[string]string{"pairing": strings.Repeat("b", 128)}) {
-		t.Fatalf("bad issue %q %v", x, err)
+	if x != oldPlayerExport || x != get(map[string]string{"pairing": strings.Repeat("b", 128)}) {
+		t.Fatal("download changed the author's export")
 	}
 	var unchanged model.Item
-	if err := db.First(&unchanged, item.ID).Error; err != nil || unchanged.ImportCode != oldPlayerExport {
-		t.Fatal("issuer modified the author's source")
+	if err := db.First(&unchanged, item.ID).Error; err != nil || unchanged.ImportCode != oldPlayerExport || !strings.Contains(unchanged.GuardReport, `"signature":`) {
+		t.Fatal("expected separate private review record")
 	}
 	risky := strings.Replace(oldPlayerExport, "^SBA", "^SUS^T^SSC^Suse^t^SSC^T^Suse^T^SST^T^S1^T^St^Slist^Se^T^N1^T^Sid^Srun_workflow^Sargs^T^N1^So^N2^Suse^t^t^t^t^t^t^t^SBA", 1)
 	req("PUT", "/items/"+id, a, map[string]any{"import_code": risky}, 200)
@@ -108,6 +108,6 @@ func TestGuardModerationDistribution(t *testing.T) {
 	req("POST", decision, m, map[string]string{"action": "approve"}, 409)
 	req("POST", decision, m, map[string]string{"action": "approve", "scan_hash": codeHash(risky)}, 200)
 	if get(nil) != risky {
-		t.Fatal("signed a high-risk release")
+		t.Fatal("modified high-risk release")
 	}
 }

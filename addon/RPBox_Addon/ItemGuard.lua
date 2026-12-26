@@ -256,7 +256,6 @@ function Guard:Initialize()
     install()
     local function ready()
         install()
-        if installed and ns.InstallItemTooltip then ns.InstallItemTooltip() end
         if installed and TRP3_DB and TRP3_DB.global and next(TRP3_DB.global) then restoreLegacy() end
         Guard:QueueRefresh()
     end

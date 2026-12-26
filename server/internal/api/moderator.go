@@ -438,7 +438,7 @@ func (s *Server) listPendingItems(c *gin.Context) {
 		item.PreviewImage = buildItemPreviewURL(item, strings.TrimSpace(item.PreviewImage) != "")
 		result[i] = ItemWithAuthor{
 			Item:            item,
-			Guard:           scanPlayerCode(item.Type, item.ImportCode, item.GuardReport),
+			Guard:           s.scanPlayerCode(item.Type, item.ImportCode, item.GuardReport),
 			AuthorName:      author.Username,
 			AuthorNameColor: nameColor,
 			AuthorNameBold:  nameBold,
@@ -466,7 +466,7 @@ func (s *Server) reviewItem(c *gin.Context) {
 	}
 
 	now := time.Now()
-	report := scanPlayerCode(item.Type, item.ImportCode, item.GuardReport)
+	report := s.scanPlayerCode(item.Type, item.ImportCode, item.GuardReport)
 	if checkReview(report, req) != nil {
 		c.JSON(409, gin.H{"error": errStaleGuard.Error()})
 		return
@@ -1134,7 +1134,7 @@ func (s *Server) listPendingItemEdits(c *gin.Context) {
 		database.DB.Select("name", "type").First(&item, edit.ItemID)
 		result[i] = EditWithInfo{
 			ItemPendingEdit: edit,
-			Guard:           scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport),
+			Guard:           s.scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport),
 			AuthorName:      user.Username,
 			AuthorNameColor: nameColor,
 			AuthorNameBold:  nameBold,
@@ -1181,7 +1181,7 @@ func (s *Server) reviewItemEdit(c *gin.Context) {
 			edit.ReviewStatus = "rejected"
 			return tx.Save(&edit).Error
 		}
-		report := scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport)
+		report := s.scanPlayerCode(item.Type, edit.ImportCode, edit.GuardReport)
 		if edit.ReviewStatus != "pending" || checkReview(report, req) != nil {
 			return errStaleGuard
 		}

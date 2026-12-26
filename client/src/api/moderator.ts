@@ -136,6 +136,7 @@ export interface PostEditReviewItem {
 export interface ItemGuardReport {
   hash: string
   rules: string
+  signature_verified?: boolean
   status: 'pass' | 'high' | 'error' | 'review'
   scanned_at: string
   findings?: { title: string; body: string }[]

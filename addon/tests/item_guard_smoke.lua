@@ -105,7 +105,7 @@ assert(ns.ScanGuardItem(delayed).high)
 local inventory, badID = profile.inventory, "root child"
 local bad = item(fx("item_add",badID,"128"), fx("run_workflow","o","use"))
 bad.LI, bad.SC.destroy = { OD="destroy" }, flow(fx("destroy"))
-bad.MD = { verified=true, signature="fake" }
+bad.MD = { RPBOX_SIGNATURE="existing user data" }
 db.root, db[badID] = {MD={CB="|cffff0000作者|r\n|Tfake|t"}}, bad
 db.safe = item(fx("text", "while true do end"))
 db.safe.BA.IC, db.safe.BA.US = "ui-engineering-90-remote-close-icon", nil
@@ -128,7 +128,7 @@ contains(f.name:GetText(),"测试")
 contains(f.author:GetText(),"作者")
 contains(f.author:GetText(),"工匠")
 assert(not f.author:GetText():find("|",1,true))
-contains(f.signature:GetText(),"未认证")
+assert(f.signature==nil and bad.MD.RPBOX_SIGNATURE=="existing user data")
 contains(f.detail:GetText(),"128")
 contains(f.detail:GetText(),"递归")
 f:Hide()
@@ -162,10 +162,9 @@ click(center.kept)
 assert(center.rows[1].block:IsShown())
 click(center.rows[1].block)
 assert(not center.items[1].kept and not center.showKept)
-ns.VerifyItemSignature = function(id,c) return id==badID and c==bad end
 use("2")
 assert(f:IsShown() and executed==3)
-contains(f.signature:GetText(),"已认证")
+assert(f.signature==nil and bad.MD.RPBOX_SIGNATURE=="existing user data")
 confirm()
 timer.now = timer.now+4
 f.confirm._scripts.OnUpdate(f.confirm)

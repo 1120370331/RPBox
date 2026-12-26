@@ -8,6 +8,3 @@ var Lua string
 
 //go:embed RPBox_Addon/ItemGuardScan.lua
 var Scan string
-
-//go:embed RPBox_Addon/ItemCanonical.lua
-var Canonical string
