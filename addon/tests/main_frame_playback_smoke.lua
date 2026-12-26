@@ -118,6 +118,8 @@ end
 C_Timer = { After = Timer.after }
 GetTime = function() return Timer.now end
 
+table.unpack = table.unpack or unpack
+UISpecialFrames = {}
 local ObjectMethods = {}
 local ObjectMeta = { __index = ObjectMethods }
 
@@ -166,6 +168,8 @@ function ObjectMethods:SetClampedToScreen(value) self._clamped = value end
 function ObjectMethods:EnableMouse(value) self._mouseEnabled = value end
 function ObjectMethods:RegisterForDrag(...) self._dragButtons = {...} end
 function ObjectMethods:SetFrameStrata(value) self._frameStrata = value end
+function ObjectMethods:GetFrameLevel() return self._frameLevel or 1 end
+function ObjectMethods:SetFrameLevel(value) self._frameLevel = value end
 function ObjectMethods:SetNormalTexture(value) self._normalTexture = value end
 function ObjectMethods:SetHighlightTexture(value) self._highlightTexture = value end
 function ObjectMethods:SetPushedTexture(value) self._pushedTexture = value end
@@ -358,6 +362,9 @@ RPBox_Config = {
     channels = {},
 }
 
+-- Share the WoW widget/timer host without constructing the playback fixtures.
+if ... == "ui-host" then return Timer end
+
 local snapshots = {
     ["snap-old"] = { ref = "profile-old", gameID = "Hero-SmokeRealm", FN = "旧卡名", pn = "旧人物卡" },
     ["snap-new"] = { ref = "profile-new", gameID = "Hero-SmokeRealm", FN = "新卡名", pn = "新人物卡" },
@@ -503,6 +510,8 @@ local function load_addon_file(path)
 end
 
 load_addon_file("addon/RPBox_Addon/Theme.lua")
+load_addon_file("addon/RPBox_Addon/ItemGuard.lua")
+load_addon_file("addon/RPBox_Addon/ItemGuardUI.lua")
 load_addon_file("addon/RPBox_Addon/MainFrame.lua")
 
 local function click(button)
@@ -668,10 +677,18 @@ end
 assert_equal(click(frame.nextPageBtn), false, "next-page button should be disabled on the last page")
 assert_contains(frame.logContent.rows[frame.logState.displayCount].text:GetText(), "legacy-marker", "oldest record was not reachable")
 
+click(find_tab(frame, "guard"))
+assert_true(RPBoxGuardCenter:IsShown(), "guard shortcut missing")
+RPBoxGuardCenter:Hide()
+
 -- Drive the production settings UI: values are clamped to 40..120 and only
 -- the bounded row pool grows, never the full archive.
 click(find_tab(frame, "settings"))
 local settingsContent = frame.settingsContent
+assert_true(settingsContent.guardCb:GetChecked(), "guard should default to enabled")
+click(settingsContent.guardButton)
+assert_contains(RPBoxGuardCenter.status:GetText(), "TRP3 Extended", "missing optional dependency")
+RPBoxGuardCenter:Hide()
 assert_true(settingsContent.themeClassicBtn ~= nil and settingsContent.themeModernBtn ~= nil, "theme controls were not created")
 assert_true(settingsContent.ignoreNonRPCb ~= nil, "non-RP player filter setting was not created")
 assert_true(settingsContent.ignoreNonRPCb:GetChecked() == false, "non-RP player filter should default to off")

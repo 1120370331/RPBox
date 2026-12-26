@@ -2090,6 +2090,34 @@ local function RefreshSettingsContent()
     content.enabledCb:Show()
     yOffset = yOffset + 26
 
+    if ns.ItemGuard then
+        if not content.guardCb then
+            local cb = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate,BackdropTemplate")
+            cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            cb.text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+            cb.text:SetText("开启 TRP3 道具防护盾")
+            cb:SetScript("OnClick", function(self)
+                ns.ItemGuard:SetEnabled(self:GetChecked())
+                UI.RefreshCheckButton(self)
+            end)
+            UI.RegisterCheckButton(cb)
+            UI.RegisterText(cb.text, "primary")
+            local button = CreateFrame("Button", nil, content, "UIPanelButtonTemplate,BackdropTemplate")
+            button:SetSize(128, 24)
+            button:SetPoint("LEFT", cb.text, "RIGHT", 20, 0)
+            button:SetText("道具防护中心")
+            button:SetScript("OnClick", function() ns.ItemGuard:ShowCenter() end)
+            UI.RegisterButton(button)
+            content.guardCb, content.guardButton = cb, button
+        end
+        content.guardCb:SetPoint("TOPLEFT", 10, -yOffset)
+        content.guardCb:SetChecked(RPBox_Config.itemGuardEnabled ~= false)
+        UI.RefreshCheckButton(content.guardCb)
+        content.guardCb:Show()
+        content.guardButton:Show()
+        yOffset = yOffset + 28
+    end
+
     -- 频道监听设置标题
     yOffset = yOffset + 15
     if not content.channelTitle then
@@ -2504,17 +2532,23 @@ local function CreateMainFrame()
     local tabLog = CreateTabButton(MainFrame, "聊天记录", "log", 0)
     local tabWhite = CreateTabButton(MainFrame, "白名单", "whitelist", 85)
     local tabBlack = CreateTabButton(MainFrame, "黑名单", "blacklist", 170)
-    local tabSettings = CreateTabButton(MainFrame, "设置", "settings", 255)
-    local tabDebug = CreateTabButton(MainFrame, "调试", "debug", 340)
+    local tabGuard = CreateTabButton(MainFrame, "道具防护", "guard", 255)
+    local tabSettings = CreateTabButton(MainFrame, "设置", "settings", 340)
+    local tabDebug = CreateTabButton(MainFrame, "调试", "debug", 425)
 
     table.insert(MainFrame.tabButtons, tabLog)
     table.insert(MainFrame.tabButtons, tabWhite)
     table.insert(MainFrame.tabButtons, tabBlack)
+    table.insert(MainFrame.tabButtons, tabGuard)
     table.insert(MainFrame.tabButtons, tabSettings)
     table.insert(MainFrame.tabButtons, tabDebug)
 
     for _, btn in pairs(MainFrame.tabButtons) do
         btn:SetScript("OnClick", function(self)
+            if self.tabName == "guard" then
+                ns.ItemGuard:ShowCenter()
+                return
+            end
             SwitchTab(self.tabName)
         end)
     end

@@ -4,7 +4,7 @@
 local ADDON_NAME, ns = ...
 
 -- 版本信息
-ns.VERSION = "1.0.13"
+ns.VERSION = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "1.0.16-beta.1"
 
 -- 公开 API
 RPBox_API = ns
@@ -37,6 +37,7 @@ local DEFAULT_CONFIG = {
     -- 显示设置
     showIcon = true,  -- 是否显示头像图标
     showSystemMessages = false,  -- 是否在日志中显示人物卡更新等系统信息
+    itemGuardEnabled = true,
     uiTheme = "modern",  -- modern: 简约档案；classic: 暴雪原生
     ignoreSelf = false,  -- 是否屏蔽自己的消息
     ignoreNonRPPlayers = false,  -- 是否屏蔽未检测到 RP 人物卡的玩家
@@ -920,6 +921,8 @@ local function ShowHelp()
     print("  /rpbox clear [all] - 清理记录")
     print("  /rpbox log [today] - 打开回放窗口")
     print("  /rpbox item mark/list - 道具标记")
+    print("  /rpbox guard - 打开 TRP3 道具防护中心")
+    print("  /rpbox pair - 查看来源认证配对状态，/rpbox unpair - 清除配对")
     print("  /rpbox cache list - 列出已缓存的人物卡")
     print("  /rpbox cache stats - 显示缓存统计")
     print("  /rpbox cache import - 导入TRP3所有人物卡")
@@ -988,6 +991,10 @@ local function HandleSlashCommand(msg)
         else
             print("|cFF00FF00[RPBox]|r 用法: /rpbox item mark/list")
         end
+    elseif cmd == "pair" or cmd == "unpair" then
+        ns.PairItemGuard(subcmd, cmd == "unpair")
+    elseif cmd == "guard" then
+        ns.ItemGuard:ShowCenter()
     elseif cmd == "cache" or cmd == "profiles" then
         if subcmd == "list" or subcmd == "" then
             ns.ListCachedProfiles()
@@ -1146,6 +1153,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         InitSavedVariables()
         CleanupFromClientState()
+        ns.ItemGuard:Initialize()
         print(L["ADDON_LOADED"] or "|cFF00FF00[RPBox]|r 插件已加载")
 
         -- 注册TRP3事件监听
